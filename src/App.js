@@ -239,9 +239,9 @@ const DEMO_ORDERS_TRACK = {
   "DD-003":{ status:3, name:"Mariam Koné",   items:["Coach Torry Camel x1","Tabby x1"], total:57000, date:"08/06/2025", phone:"65778899" },
 };
 
-const STATUS_LABELS = ["","En préparation","Expédiée","Livrée"];
-const STATUS_COLORS = ["", C.warning, "#1DC0D4", C.success];
-const PAYMENT_LABELS = { orange:"Orange Money", moov:"Moov Money", wave:"Wave", livraison:"À la livraison" };
+const STATUS_LABELS = ["","En préparation","Expédiée","Livrée","Annulée"];
+const STATUS_COLORS = ["", C.warning, "#1DC0D4", C.success, "#E05030"];
+const PAYMENT_LABELS = { orange:"Orange Money", moov:"Moov Money", wave:"Wave", livraison:"À la livraison", retrait:"Retrait en boutique" };
 
 /* ════════════════════════════════════════════
    🔗 SLUG — URL unique par article
@@ -267,6 +267,7 @@ const T = {
     finalize:"Finaliser la commande", name:"Nom complet *", phone:"Téléphone (WhatsApp) *",
     city:"Ville *", district:"Quartier / adresse", payment:"Mode de règlement",
     orange:"Orange Money", moov:"Moov Money", wave:"Wave", delivery:"Paiement à la livraison",
+    pickup:"Retrait en boutique", pickupSub:"Tu passes récupérer ta commande",
     deliverySub:"Vous payez à réception", send:"Envoyer sur WhatsApp",
     sent:"Commande envoyée !", sentMsg:"Votre commande s'ouvre dans WhatsApp.",
     capture:"N'oubliez pas d'envoyer votre capture de paiement.",
@@ -308,6 +309,7 @@ const T = {
     finalize:"Finalize order", name:"Full name *", phone:"Phone (WhatsApp) *",
     city:"City *", district:"Neighbourhood / address", payment:"Payment method",
     orange:"Orange Money", moov:"Moov Money", wave:"Wave", delivery:"Pay on delivery",
+    pickup:"Store pickup", pickupSub:"Pick up your order at the store",
     deliverySub:"You pay upon receipt", send:"Send via WhatsApp",
     sent:"Order sent!", sentMsg:"Your order opens in WhatsApp.",
     capture:"Don't forget to send your payment screenshot.",
@@ -1230,7 +1232,7 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
   if (!open) return null;
   const text = dark ? C.dText : C.ink;
   const bord = dark ? C.dBorder : C.border;
-  const payLabels = { orange:t.orange, moov:t.moov, wave:t.wave, livraison:t.delivery };
+  const payLabels = { orange:t.orange, moov:t.moov, wave:t.wave, livraison:t.delivery, retrait:t.pickup };
   const whatsapp  = cfg?.whatsapp || DEFAULT_CFG.whatsapp;
 
   const applyPromo = () => {
@@ -1247,7 +1249,8 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
     const items = lines.map(l => {
       const lPrice = l.discount>0 ? Math.round(l.price*(1-l.discount/100)) : l.price;
       const varStr = l.variant ? ` (${l.variant.label})` : "";
-      return `• ${l.qty}x ${l.name}${varStr} — ${fcfa(lPrice*l.qty)}`;
+      const preStr = l.isPreorder ? "🕓 *PRÉCOMMANDE* — " : "";
+      return `• ${preStr}${l.qty}x ${l.name}${varStr} — ${fcfa(lPrice*l.qty)}`;
     }).join("\n");
     const promoStr = promoApplied ? `\n🎁 Code promo : ${promoApplied.code} (-${promoApplied.discount}%)` : "";
     // Numéro de paiement selon le mode choisi
@@ -1256,15 +1259,19 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
       moov:     cfg?.moovMoney   || DEFAULT_CFG.moovMoney,
       wave:     cfg?.wave        || DEFAULT_CFG.wave,
       livraison: null,
+      retrait:   null,
     };
     const payNumStr = payNumbers[pay]
       ? `\n📱 Numéro de transfert : *${payNumbers[pay]}*`
       : "";
-    const captureStr = pay!=="livraison"
+    const captureStr = !["livraison","retrait"].includes(pay)
       ? `\n✅ Je joins la capture du paiement après transfert.`
       : "";
-    const shippingStr = isFreeDelivery ? `\n🚚 Livraison : *Offerte ✦*` : "";
-    const msg = `Bonjour Dada's Drop 👋\nCommande #${orderNum}\n\n${items}${promoStr}${shippingStr}\n\n💰 Total articles : *${fcfa(finalTotal)}*\n💳 Règlement : ${payLabels[pay]}${payNumStr}\n\nNom : ${form.nom}\nTél : ${form.tel}\nVille : ${form.ville}\nAdresse : ${form.adresse||"—"}\nNote : ${form.note||"—"}\n\n📍 J'envoie ma localisation WhatsApp pour la livraison.${captureStr}`;
+    const shippingStr = isFreeDelivery && pay!=="retrait" ? `\n🚚 Livraison : *Offerte ✦*` : "";
+    const locStr = pay==="retrait"
+      ? `\n🏪 *RETRAIT EN BOUTIQUE* — Je passerai récupérer ma commande.${cfg?.storeAddress ? `\n📍 Adresse boutique : ${cfg.storeAddress}` : ""}`
+      : `\n📍 J'envoie ma localisation WhatsApp pour la livraison.`;
+    const msg = `Bonjour Dada's Drop 👋\nCommande #${orderNum}\n\n${items}${promoStr}${shippingStr}\n\n💰 Total articles : *${fcfa(finalTotal)}*\n💳 Règlement : ${payLabels[pay]}${payNumStr}\n\nNom : ${form.nom}\nTél : ${form.tel}\nVille : ${form.ville}\nAdresse : ${form.adresse||"—"}\nNote : ${form.note||"—"}\n${locStr}${captureStr}`;
     window.open(`https://wa.me/${whatsapp}?text=${encodeURIComponent(msg)}`, "_blank");
     setSaving(true);
     // Décrémenter le stock de chaque article commandé
@@ -1280,7 +1287,7 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
         ville:form.ville,
         quartier:form.adresse,
         note:form.note,
-        items:lines.map(l=>l.name+(l.variant?` (${l.variant.label})`:"")+" x"+l.qty),
+        items:lines.map(l=>(l.isPreorder?"🕓 ":"")+l.name+(l.variant?` (${l.variant.label})`:"")+" x"+l.qty),
         total:finalTotal,
         payment:pay,
         status:1,
@@ -1314,7 +1321,7 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
                 color:text, margin:"0 0 6px" }}>{t.sent}</h3>
               <p style={{ color: dark?C.dMute:C.mute, fontSize:13,
                 lineHeight:1.5, margin:"0 0 14px" }}>
-                {t.sentMsg}{pay!=="livraison"&&` ${t.capture}`}
+                {t.sentMsg}{!["livraison","retrait"].includes(pay)&&` ${t.capture}`}
               </p>
               <div style={{ background: dark?"#1A1510":C.creamD,
                 border:`1px solid ${C.gold}33`, borderRadius:10,
@@ -1479,6 +1486,7 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
               { key:"moov",   icon:<Smartphone size={15} color="#0066B3"/>, title:t.moov,   sub:cfg?.moovMoney||DEFAULT_CFG.moovMoney },
               { key:"wave",   icon:<Smartphone size={15} color="#1DC0D4"/>, title:t.wave,   sub:cfg?.wave||DEFAULT_CFG.wave },
               { key:"livraison", icon:<Truck size={15} color={C.gold}/>, title:t.delivery, sub:t.deliverySub },
+              { key:"retrait", icon:<ShoppingBag size={15} color={C.gold}/>, title:t.pickup, sub:t.pickupSub },
             ].map(({ key, icon, title, sub }) => (
               <button key={key} onClick={() => setPay(key)}
                 style={{ width:"100%", display:"flex", alignItems:"center",
@@ -2279,7 +2287,7 @@ const LEGAL = {
     { h:"2. Produits", p:"Sacs et accessoires de mode de qualité premium. Dada's Drop s'engage à livrer des articles conformes à la description." },
     { h:"3. Prix", p:"Prix en FCFA. Susceptibles d'être modifiés à tout moment." },
     { h:"4. Commande", p:"Finalisée via WhatsApp. Effective après confirmation et paiement." },
-    { h:"5. Paiement", p:"Orange Money, Moov Money, Wave, ou paiement à la livraison." },
+    { h:"5. Paiement", p:"Orange Money, Moov Money, Wave, paiement à la livraison, ou retrait en boutique." },
     { h:"6. Livraison", p:"À Ouagadougou. Frais selon zone. Livraison offerte dès 20 000 FCFA." },
     { h:"7. Retours", p:"Contactez-nous dans les 24h suivant la livraison via WhatsApp." },
   ]},
@@ -3380,8 +3388,8 @@ const ROLES = {
   delivery: { label:"Livreur",        badge:"🚚" },
 };
 
-const STATUS_ADMIN_LABELS = ["","En préparation","Expédiée","Livrée"];
-const STATUS_ADMIN_COLORS = ["", CA.warning, "#1DC0D4", CA.success];
+const STATUS_ADMIN_LABELS = ["","En préparation","Expédiée","Livrée","Annulée"];
+const STATUS_ADMIN_COLORS = ["", CA.warning, "#1DC0D4", CA.success, CA.danger];
 
 const INIT_USERS = [
   { id:1, name:"David Amah",       email:"amahdavid33@gmail.com",        role:"admin",    active:true, pwd:"David@dadasdrop"   },
@@ -3762,7 +3770,9 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
   const cardBg = dark ? CA.dCard : CA.card;
 
   const filtered = orders.filter(o => {
-    if (filterStatus>0 && o.status!==filterStatus) return false;
+    if (filterStatus===9) {
+      if (!(o.items||[]).some(i=>String(i).includes("🕓"))) return false;
+    } else if (filterStatus>0 && o.status!==filterStatus) return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       const matchId    = o.id?.toLowerCase().includes(q);
@@ -3785,10 +3795,11 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
     const msgs = {
       2: `Bonjour ${name} 👋\n\nVotre commande *#${id}* vient d'être *expédiée* ! 🚚\nElle est en route vers vous.\n\nSuivez votre commande ici : dadas-drop.vercel.app\n\n✦ Dada's Drop`,
       3: `Bonjour ${name} 👋\n\nVotre commande *#${id}* a été *livrée* ! ✅🎉\nNous espérons que vous êtes satisfaite.\n\nLaissez-nous un avis ici : dadas-drop.vercel.app\n\n✦ Dada's Drop`,
+      4: `Bonjour ${name} 👋\n\nVotre commande *#${id}* a été *annulée*. ❌\nSi c'est une erreur ou pour toute question, répondez-nous ici.\n\n✦ Dada's Drop`,
     };
     if (msgs[status]) {
       const waPhone = phone.startsWith("226") ? phone : `226${phone}`;
-      const label = status===2 ? "Expédiée" : "Livrée";
+      const label = status===2 ? "Expédiée" : status===3 ? "Livrée" : "Annulée";
       const sendWa = window.confirm(
         `📱 Envoyer une notification WhatsApp à ${name} (${phone}) ?
 
@@ -3857,6 +3868,15 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
     a.click();
   };
 
+  const sendReceipt = (o) => {
+    const phone = String(o.phone||o.customer_phone||"").replace(/\D/g,"");
+    if (!phone) { window.alert("Pas de numéro de téléphone sur cette commande."); return; }
+    const waPhone = phone.startsWith("226") ? phone : `226${phone}`;
+    const items = (o.items||[]).map(i=>`• ${i}`).join("\n");
+    const msg = `✦ *DADA'S DROP* ✦\n*Bon de commande*\n\nN° : *#${o.id}*\nDate : ${o.date||new Date().toLocaleDateString("fr-FR")}\nClient : ${o.name||o.customer_name||""}\n\n${items}\n\n💰 Total : *${(o.total||0).toLocaleString("fr-FR")} FCFA*\n💳 Paiement : ${PAYMENT_LABELS[o.payment]||o.payment||"—"}\n\nMerci pour votre commande ✦\nDada's Drop · Ouagadougou, Burkina Faso`;
+    window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+  };
+
   const printBon = (o) => {
     const w = window.open("","_blank","width=620,height=900");
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"/>
@@ -3915,12 +3935,13 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
     </div>
     <div class="btns">
       <button onclick="window.print()" style="padding:12px 24px;background:#1A1A1A;color:#C9A84C;border:none;border-radius:8px;cursor:pointer;font-size:15px;font-weight:700">
-        🖨️ Imprimer
+        🖨️ Imprimer / PDF
       </button>
       <button onclick="window.close()" style="padding:12px 20px;background:#fff;color:#1A1A1A;border:1.5px solid #ddd;border-radius:8px;cursor:pointer;font-size:15px">
         ✕ Fermer
       </button>
     </div>
+    <p style="text-align:center;font-size:11px;color:#8A7A6A;margin-top:12px">💡 Pour obtenir un PDF : clique « Imprimer / PDF » puis choisis « Enregistrer au format PDF » comme imprimante.</p>
     </body></html>`);
     w.document.close();
   };
@@ -3943,13 +3964,13 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
         </div>
       </div>
       <div style={{ display:"flex", gap:8, marginBottom:10, flexWrap:"wrap", alignItems:"center" }}>
-        {[0,1,2,3].map(s => (
+        {[0,1,2,3,4,9].map(s => (
           <button key={s} onClick={() => setFilter(s)}
             style={{ padding:"7px 12px", borderRadius:9, fontSize:12.5, fontWeight:600,
               border:`1.5px solid ${filterStatus===s?CA.gold:bord}`,
               background:filterStatus===s?CA.ink:cardBg,
               color:filterStatus===s?CA.gold:text, cursor:"pointer" }}>
-            {s===0?"Toutes":STATUS_ADMIN_LABELS[s]}
+            {s===0?"Toutes":s===9?"🕓 Précomm.":STATUS_ADMIN_LABELS[s]}
           </button>
         ))}
       </div>
@@ -4043,6 +4064,9 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
               <ABadge color={STATUS_ADMIN_COLORS[o.status]}>
                 {STATUS_ADMIN_LABELS[o.status]}
               </ABadge>
+              {(o.items||[]).some(i=>String(i).includes("🕓")) && (
+                <ABadge color={CA.warning}>🕓 Précommande</ABadge>
+              )}
             </div>
             <div style={{ fontSize:14, color:text, fontWeight:600, marginBottom:2 }}>
               {o.name || o.customer_name || "Client"}
@@ -4070,12 +4094,20 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
                     border:`1px solid ${bord}`, borderRadius:8,
                     padding:"6px 10px", cursor:"pointer",
                     fontSize:12, display:"flex", alignItems:"center", gap:4 }}>
-                  🖨️ Imprimer
+                  🖨️ Imprimer / PDF
+                </button>
+                <button onClick={() => sendReceipt(o)}
+                  title="Envoyer le reçu à la cliente sur WhatsApp"
+                  style={{ background:"none", color:"#25D366",
+                    border:"1px solid #25D36655", borderRadius:8,
+                    padding:"6px 10px", cursor:"pointer",
+                    fontSize:12, fontWeight:600, display:"flex", alignItems:"center", gap:4 }}>
+                  📱 Reçu
                 </button>
                 {/* Livreur peut changer statut de SES commandes, admin/manager peuvent tout faire */}
               {(auth.role!=="delivery" || o.assignedTo===auth.id) && (<>
-                  {/* Bouton Annuler — seulement admin/manager */}
-                  {auth.role!=="delivery" && o.status > 1 && (
+                  {/* Bouton statut précédent — seulement admin/manager */}
+                  {auth.role!=="delivery" && o.status > 1 && o.status !== 4 && (
                     <button onClick={() => updateStatus(o.id, o.status-1)}
                       title="Revenir au statut précédent"
                       style={{ background:"none", color:CA.mute,
@@ -4083,7 +4115,34 @@ function AdminOrdersTab({ orders, setOrders, trash, setTrash, users, auth, dark 
                         padding:"6px 10px", cursor:"pointer",
                         fontSize:12, fontWeight:600,
                         display:"flex", alignItems:"center", gap:4 }}>
-                      <ChevronDown size={12}/> Annuler
+                      <ChevronDown size={12}/> Précédent
+                    </button>
+                  )}
+                  {/* Annuler la commande (statut dédié, distinct de la corbeille) */}
+                  {auth.role!=="delivery" && o.status !== 4 && o.status < 3 && (
+                    <button onClick={() => {
+                        if (window.confirm(`Annuler la commande #${o.id} ?\nElle restera visible avec le statut "Annulée".`))
+                          updateStatus(o.id, 4);
+                      }}
+                      title="Annuler cette commande"
+                      style={{ background:"none", color:"#E05030",
+                        border:"1px solid #E0503044", borderRadius:8,
+                        padding:"6px 10px", cursor:"pointer",
+                        fontSize:12, fontWeight:600,
+                        display:"flex", alignItems:"center", gap:4 }}>
+                      ✕ Annuler
+                    </button>
+                  )}
+                  {/* Rétablir une commande annulée */}
+                  {auth.role!=="delivery" && o.status === 4 && (
+                    <button onClick={() => updateStatus(o.id, 1)}
+                      title="Rétablir cette commande (repasse En préparation)"
+                      style={{ background:"none", color:CA.success,
+                        border:`1px solid ${CA.success}55`, borderRadius:8,
+                        padding:"6px 10px", cursor:"pointer",
+                        fontSize:12, fontWeight:600,
+                        display:"flex", alignItems:"center", gap:4 }}>
+                      ↩ Rétablir
                     </button>
                   )}
                   {/* Bouton avancer statut — tout le monde */}
@@ -6171,6 +6230,21 @@ function AdminSettingsTab({ cfg, setCfg, promos, setPromos, dark, auth, setAuth,
               La bannière de livraison gratuite ne s'affichera pas.
             </p>
           )}
+
+          {/* Retrait en boutique */}
+          <div style={{ borderTop:`1px solid ${bord}`, marginTop:16, paddingTop:16 }}>
+            <h3 style={{ fontFamily:"Georgia,serif", fontSize:15, color:text, margin:"0 0 8px" }}>🏪 Retrait en boutique</h3>
+            <label style={{ display:"block", marginBottom:6 }}>
+              <span style={{ fontSize:11.5, fontWeight:600, color:dark?CA.dMute:CA.mute, display:"block", marginBottom:3 }}>
+                Adresse de la boutique
+              </span>
+              <input style={inp} value={cfg.storeAddress||""} onChange={setC("storeAddress")}
+                placeholder="Ex : Ouaga 2000, rue 15.32, en face de…"/>
+            </label>
+            <p style={{ fontSize:11, color:dark?CA.dMute:CA.mute, lineHeight:1.5, margin:0 }}>
+              Quand une cliente choisit « Retrait en boutique » à la commande, cette adresse est ajoutée automatiquement à son message WhatsApp. Laisse vide si tu préfères donner l'adresse toi-même dans la discussion.
+            </p>
+          </div>
         </div>
       )}
 
