@@ -94,33 +94,74 @@ const THEMES = {
   classic:    { label:"✨ Classique",        emoji:"",   anim:"none",
                 colorGold:"#C9A84C", colorCream:"#FAF6EE", colorAccent:"#1DC0D4",
                 desc:"Couleurs d'origine du site" },
+  /* ── Thèmes de fête (avec animations + guirlande déco) ── */
   noel:       { label:"🎄 Noël",             emoji:"🎅", anim:"snow",
-                colorGold:"#C0392B", colorCream:"#F4EFE7", colorAccent:"#1E7E34",
-                desc:"Rouge & vert, flocons de neige" },
-  halloween:  { label:"🎃 Halloween",        emoji:"🎃", anim:"bats",
-                colorGold:"#E67E22", colorCream:"#1C1424", colorAccent:"#8E44AD",
-                desc:"Orange & violet, ambiance sombre" },
+                colorGold:"#C0392B", colorCream:"#FBE7DF", colorAccent:"#1E7E34",
+                deco:["🎄","🎁","⛄","✨","❄️"],
+                desc:"Rouge & vert, flocons, guirlande" },
+  halloween:  { label:"🎃 Halloween",        emoji:"🎃", anim:"bats", darkUI:true,
+                colorGold:"#F39C12", colorCream:"#171021", colorAccent:"#8E44AD",
+                deco:["🎃","🦇","🕸️","👻","🕷️"],
+                desc:"Orange & violet, mode nuit" },
   valentin:   { label:"❤️ Saint-Valentin",   emoji:"💕", anim:"hearts",
-                colorGold:"#E84393", colorCream:"#FFF0F5", colorAccent:"#C0392B",
-                desc:"Rosé, petits cœurs" },
+                colorGold:"#E84393", colorCream:"#FFE4EF", colorAccent:"#C0392B",
+                deco:["❤️","💕","🌹","💗","💘"],
+                desc:"Rosé intense, petits cœurs" },
   femmes:     { label:"🌸 Journée des femmes", emoji:"🌸", anim:"petals",
-                colorGold:"#9B59B6", colorCream:"#FBF4FF", colorAccent:"#E84393",
+                colorGold:"#9B59B6", colorCream:"#F5E6FE", colorAccent:"#E84393",
+                deco:["🌸","💐","🌺","✨"],
                 desc:"Violet & mimosa (8 mars)" },
   meres:      { label:"🌹 Fête des Mères",    emoji:"🌹", anim:"petals",
-                colorGold:"#E84393", colorCream:"#FFF5F8", colorAccent:"#C0392B",
+                colorGold:"#E84393", colorCream:"#FFE5EE", colorAccent:"#C0392B",
+                deco:["🌹","💐","💝","🌷"],
                 desc:"Rose tendre, fleurs" },
   peres:      { label:"👔 Fête des Pères",    emoji:"👔", anim:"none",
-                colorGold:"#2980B9", colorCream:"#F0F4F8", colorAccent:"#1A5276",
+                colorGold:"#2980B9", colorCream:"#E1EDF8", colorAccent:"#1A5276",
+                deco:["👔","🎩","✨"],
                 desc:"Bleu élégant" },
-  nouvelan:   { label:"🎉 Nouvel An",         emoji:"🎉", anim:"confetti",
-                colorGold:"#D4AF37", colorCream:"#14110E", colorAccent:"#C0392B",
+  nouvelan:   { label:"🎉 Nouvel An",         emoji:"🎉", anim:"confetti", darkUI:true,
+                colorGold:"#E8C55B", colorCream:"#131009", colorAccent:"#C0392B",
+                deco:["🎉","🥂","✨","🎆","🍾"],
                 desc:"Doré & noir, confettis" },
   paques:     { label:"🐰 Pâques",            emoji:"🐰", anim:"petals",
-                colorGold:"#27AE60", colorCream:"#FBFAF0", colorAccent:"#F39C12",
+                colorGold:"#27AE60", colorCream:"#EFF8DA", colorAccent:"#F39C12",
+                deco:["🐰","🥚","🌷","🐣"],
                 desc:"Pastel printanier" },
   burkina:    { label:"🇧🇫 Fête du Burkina",  emoji:"🇧🇫", anim:"confetti",
-                colorGold:"#009E49", colorCream:"#FCF8E8", colorAccent:"#EF2B2D",
+                colorGold:"#009E49", colorCream:"#FFF2C8", colorAccent:"#EF2B2D",
+                deco:["🇧🇫","⭐","✨"],
                 desc:"Rouge, vert & jaune (5 août)" },
+  /* ── Ambiances couleur (sans fête, sans animation) ── */
+  nuit:       { label:"🌙 Nuit Luxe",         emoji:"",   anim:"none", darkUI:true,
+                colorGold:"#D9B24C", colorCream:"#12100C", colorAccent:"#7E6AE0",
+                desc:"Noir profond & or" },
+  orroyal:    { label:"👑 Or Royal",          emoji:"",   anim:"none",
+                colorGold:"#B8860B", colorCream:"#FBF1D4", colorAccent:"#8B5E00",
+                desc:"Doré chaleureux" },
+  rosepoudre: { label:"🌷 Rose Poudré",       emoji:"",   anim:"none",
+                colorGold:"#D06A8C", colorCream:"#FCEBF1", colorAccent:"#9C4A66",
+                desc:"Douceur rosée" },
+  emeraude:   { label:"💎 Émeraude",          emoji:"",   anim:"none",
+                colorGold:"#0F8A5F", colorCream:"#E5F5EC", colorAccent:"#0B5E42",
+                desc:"Vert précieux" },
+  bordeaux:   { label:"🍷 Bordeaux",          emoji:"",   anim:"none",
+                colorGold:"#8E2438", colorCream:"#F9E9E9", colorAccent:"#5C1624",
+                desc:"Rouge profond, chic" },
+  ocean:      { label:"🌊 Océan",             emoji:"",   anim:"none",
+                colorGold:"#1B7FA8", colorCream:"#E4F2F9", colorAccent:"#0E5670",
+                desc:"Bleu apaisant" },
+  sable:      { label:"🏜️ Sable",            emoji:"",   anim:"none",
+                colorGold:"#A9803F", colorCream:"#F6EEDD", colorAccent:"#6E5426",
+                desc:"Beige désert" },
+  terracotta: { label:"🧱 Terracotta",        emoji:"",   anim:"none",
+                colorGold:"#C0603A", colorCream:"#FAEBE1", colorAccent:"#8A3E22",
+                desc:"Terre cuite chaleureuse" },
+  lavande:    { label:"💜 Lavande",           emoji:"",   anim:"none",
+                colorGold:"#7E6AE0", colorCream:"#EFECFC", colorAccent:"#54459C",
+                desc:"Violet doux" },
+  mono:       { label:"⚫ Noir & Blanc",      emoji:"",   anim:"none",
+                colorGold:"#2B2B2B", colorCream:"#F6F6F4", colorAccent:"#6E6E6E",
+                desc:"Minimal monochrome" },
 };
 
 
@@ -2399,12 +2440,12 @@ function ThemeAnimation({ theme }) {
     bats:     ["🦇","🕸️","🕷️"],
   }[cfg.anim] || ["✦"];
 
-  // 14 particules avec positions/délais pseudo-aléatoires mais stables
-  const particles = Array.from({ length: 14 }, (_, i) => ({
-    left: (i * 7.3 + 4) % 96,
-    delay: (i * 0.55) % 8,
-    dur: 7 + (i % 5),
-    size: 14 + (i % 4) * 5,
+  // 22 particules avec positions/délais pseudo-aléatoires mais stables
+  const particles = Array.from({ length: 22 }, (_, i) => ({
+    left: (i * 4.5 + 3) % 97,
+    delay: (i * 0.45) % 9,
+    dur: 6 + (i % 6),
+    size: 13 + (i % 5) * 5,
     emoji: EMOJI[i % EMOJI.length],
   }));
 
@@ -2425,6 +2466,21 @@ function ThemeAnimation({ theme }) {
           {p.emoji}
         </span>
       ))}
+    </div>
+  );
+}
+
+/* Guirlande décorative en haut de page pour les thèmes de fête */
+function ThemeGarland({ theme }) {
+  const th = THEMES[theme];
+  if (!th || !th.deco || !th.deco.length) return null;
+  const row = Array.from({ length: 14 }, (_, i) => th.deco[i % th.deco.length]);
+  return (
+    <div aria-hidden="true" style={{ display:"flex", justifyContent:"center", gap:16,
+      padding:"6px 8px", fontSize:16, overflow:"hidden", whiteSpace:"nowrap",
+      background:`linear-gradient(90deg, ${th.colorGold}2E, ${th.colorGold}10, ${th.colorGold}2E)`,
+      borderBottom:`1px solid ${th.colorGold}44` }}>
+      {row.map((e,i) => <span key={i} style={{ opacity:.95 }}>{e}</span>)}
     </div>
   );
 }
@@ -2590,19 +2646,28 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
   }, [menuOpen,cartOpen,checkout,trackOpen,selected]);
 
   const t    = T[lang];
-  const bord = dark ? C.dBorder : C.border;
   // Couleurs effectives : un thème saisonnier actif surcharge les couleurs custom
   const activeTheme = (cfg?.theme && cfg.theme !== "classic") ? THEMES[cfg.theme] : null;
+  // Thèmes à fond sombre (Halloween, Nouvel An, Nuit Luxe…) : on bascule
+  // toute l'interface en palette nuit → lisibilité garantie partout.
+  dark = dark || !!activeTheme?.darkUI;
+  const bord = dark ? C.dBorder : C.border;
   const effGold  = activeTheme?.colorGold  || cfg?.colorGold  || C.gold;
   const effCream = activeTheme?.colorCream || cfg?.colorCream || C.cream;
   const effInk   = cfg?.colorInk || C.ink;
   const text = dark ? C.dText : effInk;
 
-  const bg   = dark ? C.dBg : effCream;
+  const bg   = dark ? (activeTheme?.darkUI ? activeTheme.colorCream : C.dBg) : effCream;
   const hdrBg = dark ? "rgba(15,12,8,.92)"
     : `rgba(${parseInt(effCream.slice(1,3),16)},${parseInt(effCream.slice(3,5),16)},${parseInt(effCream.slice(5,7),16)},.92)`;
   // Couleur dorée effective (thème ou custom)
   const gold = effGold;
+
+  // Fond appliqué à la PAGE ENTIÈRE (corrige le mode sombre "rectangle")
+  useEffect(() => {
+    document.body.style.background = bg;
+    return () => { document.body.style.background = ""; };
+  }, [bg]);
 
   // Produits visibles : épinglés en premier, masqués filtrés
   // Les articles épuisés restent VISIBLES (façon Shein) — le bouton devient "Rupture de stock"
@@ -2748,8 +2813,10 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
         ::-webkit-scrollbar-thumb{background:${C.gold}44;border-radius:99px}
       `}</style>
 
-      {/* ── ANIMATION DE THÈME SAISONNIER ── */}
-      {!dark && <ThemeAnimation theme={cfg?.theme || "classic"} />}
+      {/* ── ANIMATION DE THÈME SAISONNIER (mode clair ET sombre) ── */}
+      <ThemeAnimation theme={cfg?.theme || "classic"} />
+      {/* ── GUIRLANDE DÉCORATIVE DE FÊTE ── */}
+      <ThemeGarland theme={cfg?.theme || "classic"} />
 
       {/* ── BANNIÈRE ── */}
       {cfg?.bannerActive && cfg?.bannerText && (
@@ -7088,6 +7155,16 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
   const cardBg = dark ? CA.dCard  : CA.card;
   const unread = notifs.filter(n=>!n.read).length;
 
+  // Thème saisonnier : décore aussi l'admin (fond teinté, guirlande, animation)
+  const adminTheme = (cfg?.theme && cfg.theme !== "classic") ? THEMES[cfg.theme] : null;
+  const themedBg = (!dark && adminTheme && !adminTheme.darkUI) ? adminTheme.colorCream : bg;
+
+  // Fond appliqué à la PAGE ENTIÈRE (corrige le mode sombre "rectangle" côté admin)
+  useEffect(() => {
+    document.body.style.background = themedBg;
+    return () => { document.body.style.background = ""; };
+  }, [themedBg]);
+
   // Stock faible → notifs auto + suppression si stock corrigé
   useEffect(() => {
     const lowStock = products.filter(p=>p.stock>0&&p.stock<=5);
@@ -7397,7 +7474,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
   ];
 
   return (
-    <div style={{ minHeight:"100vh", background:bg,
+    <div style={{ minHeight:"100vh", background:themedBg,
       fontFamily:"'Helvetica Neue',Arial,sans-serif" }}>
       <style>{`
         *{box-sizing:border-box}
@@ -7407,6 +7484,10 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
         ::-webkit-scrollbar{width:4px}
         ::-webkit-scrollbar-thumb{background:${CA.gold}44;border-radius:99px}
       `}</style>
+
+      {/* Déco du thème saisonnier côté admin aussi */}
+      <ThemeAnimation theme={cfg?.theme || "classic"} />
+      <ThemeGarland theme={cfg?.theme || "classic"} />
 
       {/* TOPBAR — compact mobile */}
       <header style={{ background:CA.ink, borderBottom:`1px solid ${CA.gold}33`,
