@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   ShoppingBag, Search, X, Plus, Minus, Trash2, Heart,
@@ -2565,7 +2565,7 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
   useEffect(() => {
     const fetchCatsCfg = () => {
       // Cache-bust pour forcer Supabase à retourner la version fraîche
-      const bust = `&limit=1&_cb=${Date.now()}`;
+      const bust = `&limit=1`;
       sb.get("announcements", `?id=eq.categories&select=data${bust}`)
         .then(rows => { if(rows?.[0]?.data) setCats(rows[0].data); })
         .catch(e => console.warn("cats sync:", e.message));
@@ -2609,7 +2609,7 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      const bust = `&_cb=${Date.now()}`;
+      const bust = ``;
       sb.get("announcements", `?id=eq.categories&select=data${bust}`)
         .then(rows => { if(rows?.[0]?.data) setCats(rows[0].data); }).catch(()=>{});
       sb.get("announcements", `?id=eq.config&select=data${bust}`)
@@ -2990,7 +2990,9 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
             background:C.ink, minHeight:360,
             display:"flex", alignItems:"center", justifyContent:"center" }}>
             <div style={{ position:"absolute", inset:0,
-              background:"linear-gradient(135deg,#1A1510,#2A2015,#1A1008)" }}/>
+              background: cfg?.heroBgImg
+                ? `linear-gradient(135deg, rgba(20,15,8,.72), rgba(20,15,8,.55)), url(${cfg.heroBgImg}) center/cover no-repeat`
+                : "linear-gradient(135deg,#1A1510,#2A2015,#1A1008)" }}/>
             <div style={{ position:"relative", zIndex:1, textAlign:"center",
               padding:"48px 20px", color:"#fff" }}>
               <span style={{ fontSize:10, color:C.gold, letterSpacing:5,
@@ -4243,7 +4245,7 @@ function AdminProductsTab({ products, setProducts, cats, dark }) {
 
   // Charger la corbeille depuis Supabase (produits avec trashed_at) + purge >60j
   useEffect(() => {
-    sb.get("products", `?trashed_at=not.is.null&select=*&_cb=${Date.now()}`)
+    sb.get("products", `?trashed_at=not.is.null&select=*`)
       .then(async rows => {
         if (!rows?.length) return;
         const now = Date.now();
@@ -5066,7 +5068,7 @@ function AdminCatsTab({ cats, setCats, dark }) {
 
   // Charger la corbeille catégories depuis Supabase + purge >60j
   useEffect(() => {
-    sb.get("announcements", `?id=eq.categories_trash&select=data&_cb=${Date.now()}`)
+    sb.get("announcements", `?id=eq.categories_trash&select=data`)
       .then(rows => {
         const data = rows?.[0]?.data;
         if (!Array.isArray(data)) return;
@@ -5579,6 +5581,12 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
       window.alert("⛔ Vous n'avez pas les droits sur ce membre.");
       return;
     }
+    // Modèle validé : seul le Fondateur peut désactiver/réactiver un admin
+    // (sinon deux admins pourraient se bloquer mutuellement sans solution).
+    if (u.role === "admin" && auth.id !== 1) {
+      window.alert("⛔ Seul le Fondateur peut désactiver ou réactiver un administrateur.");
+      return;
+    }
     if (u.active) {
       if (!window.confirm(`Désactiver ${u.name} ? Il ne pourra plus se connecter.`)) return;
     } else {
@@ -5806,8 +5814,12 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
       {/* ── FICHE PROFIL MEMBRE ── */}
       {profileUser && (() => {
         const isSelf = profileUser.id === auth.id;
-        const canEditFull = !isSelf && (auth.id===1 || canManage(profileUser)); // admin gère le membre
         const isFounderProfile = profileUser.id === 1;
+        const canEditFull = !isSelf && (auth.id===1 || canManage(profileUser)); // admin gère le membre
+        // Modèle validé : Fondateur + admins changent leur PROPRE email ;
+        // gestionnaires/livreurs doivent passer par un admin.
+        const canEditOwnEmail = isSelf && (auth.id===1 || auth.role==="admin");
+        const canEditEmail = (canEditFull && !isFounderProfile) || canEditOwnEmail;
         return (
           <div onClick={()=>setProfileUser(null)}
             style={{ position:"fixed", inset:0, background:"rgba(0,0,0,.5)",
@@ -5853,7 +5865,7 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
               <div style={{ marginBottom:14 }}>
                 <label style={{ fontSize:11, fontWeight:600, color:dark?CA.dMute:CA.mute,
                   display:"block", marginBottom:4 }}>Adresse email</label>
-                {canEditFull && !isFounderProfile ? (
+                {canEditEmail ? (
                   <input value={profileEdit.email}
                     onChange={e=>setProfileEdit(p=>({...p,email:e.target.value}))}
                     style={inp} type="email"/>
@@ -5862,7 +5874,7 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
                     {profileUser.email}
                   </div>
                 )}
-                {isSelf && (
+                {isSelf && !canEditOwnEmail && (
                   <p style={{ fontSize:10.5, color:dark?CA.dMute:CA.mute, marginTop:4 }}>
                     Pour changer ton email, demande à un administrateur.
                   </p>
@@ -6251,6 +6263,28 @@ function AdminSettingsTab({ cfg, setCfg, promos, setPromos, dark, auth, setAuth,
       {/* BANNIÈRE */}
       {tab==="banniere" && (
         <div style={{ background:cardBg, border:`1px solid ${bord}`, borderRadius:14, padding:"18px" }}>
+          {/* Photo de fond du header (hero) */}
+          <div style={{ marginBottom:18, paddingBottom:16, borderBottom:`1px solid ${bord}` }}>
+            <h3 style={{ fontFamily:"Georgia,serif", fontSize:15, color:text, margin:"0 0 8px" }}>🖼 Photo de fond du header</h3>
+            <label style={{ display:"block", marginBottom:6 }}>
+              <span style={{ fontSize:11.5, fontWeight:600, color:dark?CA.dMute:CA.mute, display:"block", marginBottom:3 }}>
+                Lien de l'image (ibb.co, se termine par .jpg ou .png)
+              </span>
+              <input style={inp} value={cfg.heroBgImg||""} onChange={setC("heroBgImg")}
+                placeholder="https://i.ibb.co/…/photo.jpg — vide = fond doré classique"/>
+            </label>
+            {cfg.heroBgImg && (
+              <div style={{ borderRadius:10, overflow:"hidden", height:90, marginBottom:6,
+                background:`linear-gradient(135deg, rgba(20,15,8,.72), rgba(20,15,8,.55)), url(${cfg.heroBgImg}) center/cover no-repeat`,
+                display:"grid", placeItems:"center" }}>
+                <span style={{ color:"#fff", fontFamily:"Georgia,serif", fontSize:13 }}>Aperçu du header ✦</span>
+              </div>
+            )}
+            <p style={{ fontSize:11, color:dark?CA.dMute:CA.mute, lineHeight:1.5, margin:0 }}>
+              La photo s'affiche derrière le grand titre de la page d'accueil, avec un voile sombre pour que le texte reste lisible. Change-la quand tu veux, ou vide le champ pour revenir au fond classique.
+            </p>
+          </div>
+
           <h3 style={{ fontFamily:"Georgia,serif", fontSize:16, color:text, margin:"0 0 14px" }}>📢 Bannière d'annonce</h3>
           {cfg.bannerActive && cfg.bannerText && (
             <div style={{ background:cfg.bannerColor||CA.gold,
@@ -7220,8 +7254,61 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
   const [users, setUsers]   = useState(INIT_USERS);
   const [notifs, setNotifs] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [dismissedStock, setDismissedStock] = useState([]); // produits dont la notif stock a été rejetée
+  const [dismissedStock, setDismissedStock] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("dd_dismissed_stock")) || []; } catch { return []; }
+  }); // produits dont la notif stock a été rejetée
+  const [notifTrash, setNotifTrash] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("dd_notif_trash")) || []; } catch { return []; }
+  });         // corbeille des notifications
+  const [showNotifTrash, setShowNotifTrash] = useState(false);
+  const dismissedPendingSig = useRef((() => {
+    try { return localStorage.getItem("dd_dismissed_pending") || null; } catch { return null; }
+  })()); // signature de la notif "commandes en attente" rejetée
+
+  // Persistance des rejets/corbeille : sans ça, un rechargement de page
+  // faisait revenir des notifications déjà supprimées.
+  useEffect(() => {
+    try {
+      localStorage.setItem("dd_dismissed_stock", JSON.stringify(dismissedStock));
+      localStorage.setItem("dd_notif_trash", JSON.stringify(notifTrash.slice(0, 50)));
+      localStorage.setItem("dd_dismissed_pending", dismissedPendingSig.current || "");
+    } catch (e) {}
+  }, [dismissedStock, notifTrash]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+
+  // Notif "commandes en attente" : UNE seule (id stable), mise à jour au lieu
+  // d'être dupliquée, et qui ne revient pas après suppression tant que rien
+  // de nouveau n'arrive (signature = liste des commandes en attente).
+  const upsertPendingNotif = useCallback((allOrders) => {
+    const pending = allOrders.filter(o => o.status===1 && !o.deleted);
+    const sig = pending.map(o => o.id).sort().join("|");
+    setNotifs(ns => {
+      const others = ns.filter(n => n.id !== "pending-orders");
+      const existing = ns.find(n => n.id === "pending-orders");
+      if (!pending.length) return existing ? others : ns;
+      if (dismissedPendingSig.current === sig) return existing ? others : ns;
+      if (existing && existing.sig === sig) return ns;
+      return [{ id:"pending-orders", sig,
+        msg:`📦 ${pending.length} commande${pending.length>1?"s":""} en attente de traitement`,
+        time:new Date().toISOString(), read:false }, ...others];
+    });
+  }, []);
+
+  // Suppression d'une notif → corbeille (+ mémorise le rejet pour ne pas la recréer)
+  const trashNotif = useCallback((n) => {
+    if (n.stockProductId) setDismissedStock(ds => [...ds, n.stockProductId]);
+    if (n.id === "pending-orders") dismissedPendingSig.current = n.sig || null;
+    setNotifTrash(ts => [{...n, deletedAt: Date.now()}, ...ts].slice(0, 50));
+    setNotifs(ns => ns.filter(x => x.id !== n.id));
+  }, []);
+
+  // Restaurer une notif depuis la corbeille
+  const restoreNotif = useCallback((n) => {
+    setNotifTrash(ts => ts.filter(x => !(x.id === n.id && x.deletedAt === n.deletedAt)));
+    if (n.stockProductId) setDismissedStock(ds => ds.filter(id => id !== n.stockProductId));
+    if (n.id === "pending-orders") dismissedPendingSig.current = null;
+    setNotifs(ns => ns.some(x => x.id === n.id) ? ns : [{...n, read:true}, ...ns]);
+  }, []);
 
   const bg     = dark ? CA.dBg    : CA.cream;
   const text   = dark ? CA.dText  : CA.ink;
@@ -7283,7 +7370,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
     // Polling toutes les 3 secondes pour vérifier si le rôle a changé
     const checkRole = setInterval(async () => {
       try {
-        const rows = await sb.get("team_users", `?id=eq.${auth.id}&select=role,active&_cb=${Date.now()}`);
+        const rows = await sb.get("team_users", `?id=eq.${auth.id}&select=role,active`);
         if (!rows?.length) return;
         const current = rows[0];
 
@@ -7337,6 +7424,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
             // Séparer commandes actives et corbeille
             setOrders(all.filter(o => !o.deleted));
             setTrash(all.filter(o => o.deleted));
+            upsertPendingNotif(all);
           }
         }).catch(e => console.warn(e.message));
     // 5s pour le livreur (quasi instantané), 30s pour les autres
@@ -7360,15 +7448,8 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
           }));
           setOrders(all.filter(o => !o.deleted));
           setTrash(all.filter(o => o.deleted));
-          // Notifs nouvelles commandes
-          const newOrders = all.filter(o=>o.status===1&&!o.deleted);
-          if (newOrders.length>0) {
-            setNotifs(ns=>[{
-              id:Date.now(),
-              msg:`📦 ${newOrders.length} commande${newOrders.length>1?"s":""} en attente de traitement`,
-              time:new Date().toISOString(), read:false
-            }, ...ns]);
-          }
+          // Notif commandes en attente — une seule, mise à jour
+          upsertPendingNotif(all);
         } else {
           setOrders([]);
           setTrash([]);
@@ -7394,7 +7475,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
       isPreorder: p.is_preorder ?? false,
     }));
     const refreshProducts = () => {
-      sb.get("products", `?trashed_at=is.null&order=id.asc&_cb=${Date.now()}`)
+      sb.get("products", `?trashed_at=is.null&order=id.asc`)
         .then(rows => { if (rows?.length) setProducts(normalize(rows)); })
         .catch(()=>{});
     };
@@ -7606,29 +7687,67 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
                   borderBottom:`1px solid ${bord}`,
                   display:"flex", justifyContent:"space-between", alignItems:"center" }}>
                   <span style={{ fontWeight:700, fontSize:13, color:text }}>
-                    Notifications {unread>0 && `(${unread})`}
+                    {showNotifTrash ? `🗑 Corbeille (${notifTrash.length})` : <>Notifications {unread>0 && `(${unread})`}</>}
                   </span>
                   <div style={{ display:"flex", gap:8 }}>
-                    {unread > 0 && (
+                    {!showNotifTrash && unread > 0 && (
                       <button onClick={() => setNotifs(n=>n.map(x=>({...x,read:true})))}
                         style={{ border:"none", background:"none", cursor:"pointer",
                           color:CA.gold, fontSize:11, fontWeight:600 }}>Tout lire</button>
                     )}
-                    {notifs.some(n=>n.read) && (
+                    {!showNotifTrash && notifs.some(n=>n.read) && (
                       <button onClick={() => {
                           setNotifs(n => {
-                            const readStock = n.filter(x=>x.read && x.stockProductId).map(x=>x.stockProductId);
+                            const read = n.filter(x=>x.read);
+                            const readStock = read.filter(x=>x.stockProductId).map(x=>x.stockProductId);
                             if (readStock.length) setDismissedStock(ds => [...ds, ...readStock]);
+                            const pend = read.find(x=>x.id==="pending-orders");
+                            if (pend) dismissedPendingSig.current = pend.sig || null;
+                            if (read.length) setNotifTrash(ts => [...read.map(x=>({...x, deletedAt:Date.now()})), ...ts].slice(0,50));
                             return n.filter(x=>!x.read);
                           });
                         }}
                         style={{ border:"none", background:"none", cursor:"pointer",
                           color:CA.danger, fontSize:11, fontWeight:600 }}>Effacer lues</button>
                     )}
+                    {showNotifTrash && notifTrash.length > 0 && (
+                      <button onClick={() => setNotifTrash([])}
+                        style={{ border:"none", background:"none", cursor:"pointer",
+                          color:CA.danger, fontSize:11, fontWeight:600 }}>Vider</button>
+                    )}
+                    <button onClick={() => setShowNotifTrash(v=>!v)}
+                      title={showNotifTrash?"Retour aux notifications":"Corbeille des notifications"}
+                      style={{ border:"none", background:"none", cursor:"pointer",
+                        color:showNotifTrash?CA.gold:CA.mute, fontSize:11, fontWeight:600 }}>
+                      {showNotifTrash ? "← Retour" : `🗑${notifTrash.length>0?` ${notifTrash.length}`:""}`}
+                    </button>
                   </div>
                 </div>
                 <div style={{ maxHeight:"60vh", overflowY:"auto" }}>
-                  {notifs.length === 0 ? (
+                  {showNotifTrash ? (
+                    notifTrash.length === 0 ? (
+                      <div style={{ padding:"24px 16px", textAlign:"center",
+                        color:CA.mute, fontSize:12.5 }}>
+                        🗑<p style={{ marginTop:8 }}>Corbeille vide</p>
+                      </div>
+                    ) : notifTrash.map((n,i) => (
+                      <div key={`${n.id}-${n.deletedAt}-${i}`}
+                        style={{ padding:"10px 14px", borderBottom:`1px solid ${bord}`,
+                          display:"flex", alignItems:"flex-start", gap:8, opacity:.85 }}>
+                        <div style={{ flex:1 }}>
+                          <div style={{ fontSize:12.5, color:text }}>{n.msg}</div>
+                          <div style={{ fontSize:10.5, color:CA.mute, marginTop:2 }}>{timeAgo(n.time)}</div>
+                        </div>
+                        <button onClick={() => restoreNotif(n)}
+                          title="Restaurer cette notification"
+                          style={{ flexShrink:0, border:`1px solid ${bord}`, background:"none",
+                            borderRadius:6, cursor:"pointer", color:CA.gold, padding:"3px 8px",
+                            fontSize:11, fontWeight:600 }}>
+                          ↩
+                        </button>
+                      </div>
+                    ))
+                  ) : notifs.length === 0 ? (
                     <div style={{ padding:"24px 16px", textAlign:"center",
                       color:CA.mute, fontSize:12.5 }}>
                       <Bell size={28} strokeWidth={1.3} style={{ opacity:.4 }}/>
@@ -7652,10 +7771,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
                         <div style={{ fontSize:10.5, color:CA.mute, marginTop:2,
                           marginLeft:n.read?0:13 }}>{timeAgo(n.time)}</div>
                       </div>
-                      <button onClick={() => {
-                          if (n.stockProductId) setDismissedStock(ds => [...ds, n.stockProductId]);
-                          setNotifs(ns => ns.filter(x => x.id!==n.id));
-                        }}
+                      <button onClick={() => trashNotif(n)}
                         title="Supprimer"
                         style={{ flexShrink:0, border:"none", background:"none",
                           cursor:"pointer", color:CA.mute, padding:2 }}>
