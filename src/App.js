@@ -44,6 +44,16 @@ const C = {
 };
 const GRAD = `linear-gradient(135deg,${C.gold},${C.goldL})`;
 const fcfa = n => (n||0).toLocaleString("fr-FR") + " FCFA";
+// Assombrit une couleur hexadécimale pour générer un fond "mode sombre"
+// teinté à la couleur du thème actif (au lieu d'un gris générique déconnecté).
+const darkenHex = (hex, amt=0.86) => {
+  if (!hex || hex[0] !== "#") return "#12100C";
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.round(((n>>16)&255) * (1-amt));
+  const g = Math.round(((n>>8)&255)  * (1-amt));
+  const b = Math.round((n&255)       * (1-amt));
+  return `#${[r,g,b].map(v=>v.toString(16).padStart(2,"0")).join("")}`;
+};
 
 const timeAgo = (timestamp) => {
   if (!timestamp) return "À l'instant";
@@ -115,7 +125,7 @@ const THEMES = {
                 colorGold:"#E84393", colorCream:"#FFE5EE", colorAccent:"#C0392B",
                 deco:["🌹","💐","💝","🌷"],
                 desc:"Rose tendre, fleurs" },
-  peres:      { label:"👔 Fête des Pères",    emoji:"👔", anim:"none",
+  peres:      { label:"👔 Fête des Pères",    emoji:"👔", anim:"confetti",
                 colorGold:"#2980B9", colorCream:"#E1EDF8", colorAccent:"#1A5276",
                 deco:["👔","🎩","✨"],
                 desc:"Bleu élégant" },
@@ -129,7 +139,7 @@ const THEMES = {
                 desc:"Pastel printanier" },
   burkina:    { label:"🇧🇫 Fête du Burkina",  emoji:"🇧🇫", anim:"confetti",
                 colorGold:"#009E49", colorCream:"#FFF2C8", colorAccent:"#EF2B2D",
-                deco:["🇧🇫","⭐","✨"],
+                deco:["🇧🇫","🇧🇫","⭐","🇧🇫","✨"],
                 desc:"Rouge, vert & jaune (5 août)" },
   /* ── Ambiances couleur (sans fête, sans animation) ── */
   nuit:       { label:"🌙 Nuit Luxe",         emoji:"",   anim:"none", darkUI:true,
@@ -707,7 +717,7 @@ function ProductCard({ p, t, cats, onOpen, onAdd, dark, idx, mounted, isFav, onT
 /* ════════════════════════════════════════════
    🔍 FICHE PRODUIT
 ════════════════════════════════════════════ */
-function ProductModal({ p, t, onClose, onAdd, dark, products=[], onOpen, onOpenCart }) {
+function ProductModal({ p, t, lang="fr", onClose, onAdd, dark, products=[], onOpen, onOpenCart }) {
   const [qty, setQty]           = useState(1);
   const [variant, setVariant]   = useState(null);
   const [variantErr, setVariantErr] = useState(false);
@@ -812,9 +822,9 @@ function ProductModal({ p, t, onClose, onAdd, dark, products=[], onOpen, onOpenC
                 </span>
               </div>
             )}
-            {/* Description */}
+            {/* Description — version anglaise si dispo et site en anglais */}
             <p style={{ color: dark?C.dMute:C.mute, fontSize:13.5,
-              lineHeight:1.6, margin:"0 0 12px" }}>{p.desc}</p>
+              lineHeight:1.6, margin:"0 0 12px" }}>{(lang==="en" && p.descEn) ? p.descEn : p.desc}</p>
             {/* Stock */}
             <div style={{ fontSize:12, fontWeight:600, marginBottom:14,
               color: out?"#999":C.success }}>
@@ -1206,7 +1216,24 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
   const [saving, setSaving]     = useState(false);
   const [orderNum, setOrderNum] = useState(() => "DD-" + String(Math.floor(Math.random()*9000)+1000));
   const [copied, setCopied]     = useState(false);
+  const [loyaltyPts, setLoyaltyPts] = useState(0);
+  const [useLoyalty, setUseLoyalty] = useState(false);
   const set = k => e => setForm(f => ({ ...f, [k]:e.target.value }));
+
+  // Points fidélité de la cliente, recalculés dès qu'un numéro valide est saisi
+  useEffect(() => {
+    const phone = form.tel.replace(/\s/g,"");
+    if (!cfg?.loyalty?.active || !/^[0-9]{8}$/.test(phone)) { setLoyaltyPts(0); return; }
+    let cancelled = false;
+    sb.get("orders", `?customer_phone=eq.${phone}&status=eq.3&select=total`)
+      .then(rows => {
+        if (cancelled) return;
+        const pps = cfg.loyalty.pointsPer1000 || 1;
+        const pts = (rows||[]).reduce((s,o)=>s+Math.floor((o.total||0)/1000)*pps, 0);
+        setLoyaltyPts(pts);
+      }).catch(()=>{});
+    return () => { cancelled = true; };
+  }, [form.tel, cfg?.loyalty?.active, cfg?.loyalty?.pointsPer1000]);
 
   // Réinitialiser à chaque ouverture du checkout (nouvelle commande)
   useEffect(() => {
@@ -1217,6 +1244,7 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
       setPromoApplied(null);
       setPromoCode("");
       setPromoErr(false);
+      setUseLoyalty(false);
     }
   }, [open]);
 
@@ -1226,7 +1254,12 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
   const freeFrom = cfg?.freeFrom ? parseInt(cfg.freeFrom) : DEFAULT_CFG.freeFrom;
   const freeDeliveryActive = cfg?.freeDelivery !== false;
   const isFreeDelivery = freeDeliveryActive && subTotal >= freeFrom;
-  const finalTotal = subTotal; // le livreur s'arrange pour le prix livraison
+  const loyaltyMinRedeem = cfg?.loyalty?.minRedeem || 50;
+  const loyaltyPointValue = cfg?.loyalty?.pointValue || 100;
+  const loyaltyEligible = cfg?.loyalty?.active && loyaltyPts >= loyaltyMinRedeem;
+  const loyaltyDiscount = (useLoyalty && loyaltyEligible)
+    ? Math.min(loyaltyPts * loyaltyPointValue, subTotal) : 0;
+  const finalTotal = subTotal - loyaltyDiscount;
   const valid = form.nom.trim() && /^[0-9]{8}$/.test(form.tel.replace(/\s/g,"")) && form.ville.trim();
 
   if (!open) return null;
@@ -1253,6 +1286,7 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
       return `• ${preStr}${l.qty}x ${l.name}${varStr} — ${fcfa(lPrice*l.qty)}`;
     }).join("\n");
     const promoStr = promoApplied ? `\n🎁 Code promo : ${promoApplied.code} (-${promoApplied.discount}%)` : "";
+    const loyaltyStr = loyaltyDiscount > 0 ? `\n⭐ Fidélité : -${fcfa(loyaltyDiscount)} (${loyaltyPts} pts)` : "";
     // Numéro de paiement selon le mode choisi
     const payNumbers = {
       orange:   cfg?.orangeMoney || DEFAULT_CFG.orangeMoney,
@@ -1271,7 +1305,7 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
     const locStr = pay==="retrait"
       ? `\n🏪 *RETRAIT EN BOUTIQUE* — Je passerai récupérer ma commande.${cfg?.storeAddress ? `\n📍 Adresse boutique : ${cfg.storeAddress}` : ""}`
       : `\n📍 J'envoie ma localisation WhatsApp pour la livraison.`;
-    const msg = `Bonjour Dada's Drop 👋\nCommande #${orderNum}\n\n${items}${promoStr}${shippingStr}\n\n💰 Total articles : *${fcfa(finalTotal)}*\n💳 Règlement : ${payLabels[pay]}${payNumStr}\n\nNom : ${form.nom}\nTél : ${form.tel}\nVille : ${form.ville}\nAdresse : ${form.adresse||"—"}\nNote : ${form.note||"—"}\n${locStr}${captureStr}`;
+    const msg = `Bonjour Dada's Drop 👋\nCommande #${orderNum}\n\n${items}${promoStr}${loyaltyStr}${shippingStr}\n\n💰 Total articles : *${fcfa(finalTotal)}*\n💳 Règlement : ${payLabels[pay]}${payNumStr}\n\nNom : ${form.nom}\nTél : ${form.tel}\nVille : ${form.ville}\nAdresse : ${form.adresse||"—"}\nNote : ${form.note||"—"}\n${locStr}${captureStr}`;
     window.open(`https://wa.me/${whatsapp}?text=${encodeURIComponent(msg)}`, "_blank");
     setSaving(true);
     // Décrémenter le stock de chaque article commandé
@@ -1286,10 +1320,11 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
         customer_phone:form.tel,
         ville:form.ville,
         quartier:form.adresse,
-        note:form.note,
+        note:form.note + (loyaltyDiscount>0 ? `\n⭐ Fidélité utilisée : -${fcfa(loyaltyDiscount)} (${loyaltyPts} pts)` : ""),
         items:lines.map(l=>(l.isPreorder?"🕓 ":"")+l.name+(l.variant?` (${l.variant.label})`:"")+" x"+l.qty),
         total:finalTotal,
         payment:pay,
+        promo:promoApplied?.code || null,
         status:1,
         assigned_to:null,
       });
@@ -1476,6 +1511,28 @@ function Checkout({ open, lines, total, onClose, onClearCart, t, dark, promos, c
               {promoErr && <p style={{ color:"#E05030", fontSize:12, margin:"4px 0 0" }}>{t.promoInvalid}</p>}
               {promoApplied && <p style={{ color:C.success, fontSize:12, margin:"4px 0 0" }}>{t.promoApplied} -{promoApplied.discount}%</p>}
             </div>
+
+            {/* Fidélité — visible dès qu'un numéro valide est saisi et que le programme est actif */}
+            {cfg?.loyalty?.active && loyaltyPts > 0 && (
+              <div style={{ marginBottom:14, padding:"10px 12px", borderRadius:10,
+                background:`${C.gold}12`, border:`1px solid ${C.gold}44` }}>
+                <div style={{ fontSize:12.5, fontWeight:700, color:text, marginBottom:2 }}>
+                  ⭐ {loyaltyPts} {t.loyaltyPts}
+                </div>
+                {loyaltyEligible ? (
+                  <label style={{ display:"flex", alignItems:"center", gap:8,
+                    cursor:"pointer", fontSize:12.5, color:text, marginTop:6 }}>
+                    <input type="checkbox" checked={useLoyalty}
+                      onChange={e=>setUseLoyalty(e.target.checked)}/>
+                    Utiliser mes points ({fcfa(Math.min(loyaltyPts*loyaltyPointValue, subTotal))} {t.loyaltyValue})
+                  </label>
+                ) : (
+                  <p style={{ fontSize:11.5, color:dark?C.dMute:C.mute, margin:0 }}>
+                    Encore {loyaltyMinRedeem - loyaltyPts} points avant de pouvoir les utiliser.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Mode paiement */}
             <div style={{ fontSize:12.5, fontWeight:700, color:text, margin:"6px 0 7px" }}>
@@ -2437,23 +2494,26 @@ function DraggableWA({ whatsapp, waMsg }) {
    ❄️ ANIMATION DE THÈME SAISONNIER
 ════════════════════════════════════════════ */
 function ThemeAnimation({ theme }) {
-  const cfg = THEMES[theme];
-  if (!cfg || cfg.anim === "none") return null;
+  const th = THEMES[theme];
+  if (!th || th.anim === "none") return null;
 
-  const EMOJI = {
+  // Priorité au décor propre du thème (ex: 🇧🇫 pour Burkina, 👔 pour Fête des
+  // Pères) ; sinon on retombe sur un jeu générique par type d'animation.
+  const EMOJI = (th.deco && th.deco.length) ? th.deco : ({
     snow:     ["❄️","❅","❆"],
     hearts:   ["❤️","💕","💗"],
     petals:   ["🌸","🌺","🌷"],
     confetti: ["🎉","✨","🎊"],
     bats:     ["🦇","🕸️","🕷️"],
-  }[cfg.anim] || ["✦"];
+  }[th.anim] || ["✦"]);
 
-  // 22 particules avec positions/délais pseudo-aléatoires mais stables
-  const particles = Array.from({ length: 22 }, (_, i) => ({
-    left: (i * 4.5 + 3) % 97,
-    delay: (i * 0.45) % 9,
-    dur: 6 + (i % 6),
-    size: 13 + (i % 5) * 5,
+  // Version discrète : moins de particules, plus petites, pour ne pas
+  // surcharger l'écran (retour explicite de David).
+  const particles = Array.from({ length: 10 }, (_, i) => ({
+    left: (i * 9.7 + 3) % 96,
+    delay: (i * 0.9) % 9,
+    dur: 8 + (i % 5),
+    size: 12 + (i % 4) * 4,
     emoji: EMOJI[i % EMOJI.length],
   }));
 
@@ -2463,8 +2523,8 @@ function ThemeAnimation({ theme }) {
       <style>{`
         @keyframes ddfall {
           0%   { transform:translateY(-10vh) rotate(0deg);   opacity:0; }
-          10%  { opacity:.9; }
-          90%  { opacity:.9; }
+          10%  { opacity:.75; }
+          90%  { opacity:.75; }
           100% { transform:translateY(110vh) rotate(360deg); opacity:0; }
         }
       `}</style>
@@ -2591,6 +2651,7 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
               isPinned: p.is_pinned ?? p.isPinned ?? false,
               isHidden: p.is_hidden ?? p.isHidden ?? false,
               desc:     p.description ?? p.desc   ?? "",
+              descEn:   p.description_en ?? p.descEn ?? "",
               imgs:     p.imgs || [],
               accent:   p.accent || [],
               variants: p.variants || [],
@@ -2621,7 +2682,7 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
               ...p,
               isNew:p.is_new??p.isNew??false, isBest:p.is_best??p.isBest??false,
               isPinned:p.is_pinned??p.isPinned??false, isHidden:p.is_hidden??p.isHidden??false,
-              desc:p.description??p.desc??"", imgs:p.imgs||[], accent:p.accent||[],
+              desc:p.description??p.desc??"", descEn:p.description_en??p.descEn??"", imgs:p.imgs||[], accent:p.accent||[],
               variants:p.variants||[], rating:p.rating||0, ratingCount:p.rating_count||0, isPreorder:p.is_preorder??false,
             })));
           }
@@ -2665,7 +2726,7 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
   const effInk   = cfg?.colorInk || C.ink;
   const text = dark ? C.dText : effInk;
 
-  const bg   = dark ? (activeTheme?.darkUI ? activeTheme.colorCream : C.dBg) : effCream;
+  const bg   = dark ? (activeTheme?.darkUI ? activeTheme.colorCream : (activeTheme ? darkenHex(activeTheme.colorAccent) : C.dBg)) : effCream;
   const hdrBg = dark ? "rgba(15,12,8,.92)"
     : `rgba(${parseInt(effCream.slice(1,3),16)},${parseInt(effCream.slice(3,5),16)},${parseInt(effCream.slice(5,7),16)},.92)`;
   // Couleur dorée effective (thème ou custom)
@@ -3356,7 +3417,7 @@ function ShopApp({ products, setProducts, cats, setCats, cfg, setCfg, promos, da
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)}
         t={t} lang={lang} setLang={setLang} dark={dark}
         setPage={setPage} setCat={setCat} cats={cats} favs={favs}/>
-      <ProductModal p={selected} t={t} dark={dark}
+      <ProductModal p={selected} t={t} lang={lang} dark={dark}
         products={products} onOpen={setSelected}
         onOpenCart={() => setCartOpen(true)}
         onClose={() => setSelected(null)} onAdd={addToCart}/>
@@ -3602,6 +3663,7 @@ export default function App() {
           isPinned: p.is_pinned ?? p.isPinned ?? false,
           isHidden: p.is_hidden ?? p.isHidden ?? false,
           desc:     p.description ?? p.desc   ?? "",
+              descEn:   p.description_en ?? p.descEn ?? "",
           imgs:     p.imgs || [],
           accent:   p.accent || [],
           variants: p.variants || [],
@@ -4226,7 +4288,7 @@ function AdminProductsTab({ products, setProducts, cats, dark }) {
   const emptyForm = {
     name:"", brand:"", price:"", cat: cats[0]?.id||"sacs",
     stock:"", isNew:false, isBest:false, isPinned:false, isHidden:false,
-    discount:0, desc:"", imgs:["","","",""],
+    discount:0, desc:"", descEn:"", imgs:["","","",""],
     variants:[], // [{ type:"color"|"size", label:"", hex:"", stock:0 }]
   };
   const [showForm, setShowForm] = useState(false);
@@ -4261,7 +4323,7 @@ function AdminProductsTab({ products, setProducts, cats, dark }) {
               ...p,
               isNew:p.is_new??false, isBest:p.is_best??false,
               isPinned:p.is_pinned??false, isHidden:p.is_hidden??false,
-              desc:p.description??p.desc??"", imgs:p.imgs||[],
+              desc:p.description??p.desc??"", descEn:p.description_en??p.descEn??"", imgs:p.imgs||[],
               accent:p.accent||[], variants:p.variants||[],
               rating:p.rating||0, ratingCount:p.rating_count||0, isPreorder:p.is_preorder??false,
             });
@@ -4327,7 +4389,7 @@ function AdminProductsTab({ products, setProducts, cats, dark }) {
       is_pinned:    !!localP.isPinned,
       is_hidden:    !!localP.isHidden,
       description:  localP.desc||"",
-      description_en: localP.desc||"",
+      description_en: localP.descEn||"",
       imgs:         localP.imgs||[],
       accent:       localP.accent||[],
       discount:     localP.discount||0,
@@ -4731,9 +4793,16 @@ function AdminProductsTab({ products, setProducts, cats, dark }) {
           {/* Description */}
           <label style={{ display:"block", marginBottom:12 }}>
             <span style={{ fontSize:11, fontWeight:600, color:dark?CA.dMute:CA.mute,
-              display:"block", marginBottom:3 }}>Description</span>
+              display:"block", marginBottom:3 }}>Description (français)</span>
             <textarea style={{ ...inp, resize:"vertical" }} rows={2}
               value={form.desc||""} onChange={setF("desc")}/>
+          </label>
+          <label style={{ display:"block", marginBottom:12 }}>
+            <span style={{ fontSize:11, fontWeight:600, color:dark?CA.dMute:CA.mute,
+              display:"block", marginBottom:3 }}>Description (anglais) — optionnel</span>
+            <textarea style={{ ...inp, resize:"vertical" }} rows={2}
+              placeholder="Affichée aux clientes quand le site est en anglais. Laisse vide pour garder le français."
+              value={form.descEn||""} onChange={setF("descEn")}/>
           </label>
 
           {/* Variantes */}
@@ -7037,7 +7106,7 @@ function AdminLoyaltyTab({ cfg, setCfg, orders, dark }) {
 /* ──────────────────────────────────────────
    ONGLET FONDATEUR (réservé id:1, protégé par PIN)
 ────────────────────────────────────────── */
-function AdminFounderTab({ cfg, setCfg, dark }) {
+function AdminFounderTab({ cfg, setCfg, dark, auth }) {
   const text   = dark ? CA.dText : CA.ink;
   const bord   = dark ? CA.dBorder : CA.border;
   const cardBg = dark ? CA.dCard : CA.card;
@@ -7062,11 +7131,23 @@ function AdminFounderTab({ cfg, setCfg, dark }) {
   const [pinErr, setPinErr] = useState(false);
   const [newPin, setNewPin] = useState("");
   const [saved, setSaved] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotPwd, setForgotPwd] = useState("");
+  const [forgotNewPin, setForgotNewPin] = useState("");
+  const [forgotErr, setForgotErr] = useState("");
 
   const flashSaved = () => { setSaved(true); setTimeout(()=>setSaved(false), 2000); };
   const tryUnlock = () => {
     if (pinInput === cfg.founderPin) { setUnlocked(true); setPinErr(false); }
     else { setPinErr(true); }
+  };
+  const resetPinViaPassword = () => {
+    setForgotErr("");
+    if (forgotPwd !== auth?.pwd) { setForgotErr("Mot de passe de connexion incorrect."); return; }
+    if (!/^[0-9]{4,6}$/.test(forgotNewPin)) { setForgotErr("Le PIN doit contenir 4 à 6 chiffres."); return; }
+    setCfg(c => ({ ...c, founderPin: forgotNewPin }));
+    setUnlocked(true);
+    setForgotOpen(false); setForgotPwd(""); setForgotNewPin("");
   };
 
   // ── Écran verrouillé : demande le PIN ──
@@ -7093,6 +7174,39 @@ function AdminFounderTab({ cfg, setCfg, dark }) {
             background:CA.ink, color:CA.gold, fontSize:14, fontWeight:700, cursor:"pointer" }}>
           Déverrouiller
         </button>
+
+        {!forgotOpen ? (
+          <button onClick={()=>setForgotOpen(true)}
+            style={{ marginTop:14, background:"none", border:"none", cursor:"pointer",
+              fontSize:12, color:dark?CA.dMute:CA.mute, textDecoration:"underline" }}>
+            PIN oublié ?
+          </button>
+        ) : (
+          <div style={{ marginTop:16, paddingTop:16, borderTop:`1px solid ${bord}`, textAlign:"left" }}>
+            <p style={{ fontSize:11.5, color:dark?CA.dMute:CA.mute, marginBottom:10 }}>
+              Confirme ton <b>mot de passe de connexion</b> (celui utilisé pour te connecter à l'admin) pour définir un nouveau PIN.
+            </p>
+            <input type="password" placeholder="Mot de passe de connexion" value={forgotPwd}
+              onChange={e=>{setForgotPwd(e.target.value); setForgotErr("");}}
+              style={{ ...inp, marginBottom:8 }}/>
+            <input type="text" inputMode="numeric" placeholder="Nouveau PIN (4 à 6 chiffres)" value={forgotNewPin}
+              onChange={e=>{setForgotNewPin(e.target.value.replace(/\D/g,"")); setForgotErr("");}}
+              style={{ ...inp, marginBottom:8, textAlign:"center", letterSpacing:4 }}/>
+            {forgotErr && <p style={{ fontSize:11.5, color:CA.danger, margin:"0 0 8px" }}>{forgotErr}</p>}
+            <div style={{ display:"flex", gap:8 }}>
+              <button onClick={resetPinViaPassword}
+                style={{ flex:1, padding:"9px", borderRadius:9, border:"none",
+                  background:CA.ink, color:CA.gold, fontSize:12.5, fontWeight:700, cursor:"pointer" }}>
+                Définir ce PIN
+              </button>
+              <button onClick={()=>{setForgotOpen(false);setForgotErr("");setForgotPwd("");setForgotNewPin("");}}
+                style={{ padding:"9px 12px", borderRadius:9, border:`1px solid ${bord}`,
+                  background:"none", color:dark?CA.dMute:CA.mute, fontSize:12.5, cursor:"pointer" }}>
+                Annuler
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -7315,10 +7429,24 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
   const bord   = dark ? CA.dBorder: CA.border;
   const cardBg = dark ? CA.dCard  : CA.card;
   const unread = notifs.filter(n=>!n.read).length;
+  // Préférence personnelle : couper les animations/guirlande décoratives
+  // CÔTÉ ADMIN uniquement (le site client garde toujours l'effet).
+  // Utile pour se concentrer — ne se synchronise pas entre membres.
+  const [adminFxOff, setAdminFxOff] = useState(() => {
+    try { return localStorage.getItem("dd_admin_fx_off") === "1"; } catch { return false; }
+  });
+  const toggleAdminFx = () => {
+    setAdminFxOff(v => {
+      try { localStorage.setItem("dd_admin_fx_off", (!v) ? "1" : "0"); } catch(e){}
+      return !v;
+    });
+  };
 
   // Thème saisonnier : décore aussi l'admin (fond teinté, guirlande, animation)
   const adminTheme = (cfg?.theme && cfg.theme !== "classic") ? THEMES[cfg.theme] : null;
-  const themedBg = (!dark && adminTheme && !adminTheme.darkUI) ? adminTheme.colorCream : bg;
+  const themedBg = adminTheme
+    ? (dark ? (adminTheme.darkUI ? adminTheme.colorCream : darkenHex(adminTheme.colorAccent)) : adminTheme.colorCream)
+    : bg;
 
   // Fond appliqué à la PAGE ENTIÈRE (corrige le mode sombre "rectangle" côté admin)
   useEffect(() => {
@@ -7469,6 +7597,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
       isPinned: p.is_pinned ?? p.isPinned ?? false,
       isHidden: p.is_hidden ?? p.isHidden ?? false,
       desc:     p.description ?? p.desc   ?? "",
+              descEn:   p.description_en ?? p.descEn ?? "",
       imgs:     p.imgs || [], accent: p.accent || [],
       variants: p.variants || [], rating: p.rating || 0,
       ratingCount: p.rating_count || 0,
@@ -7640,9 +7769,9 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
         ::-webkit-scrollbar-thumb{background:${CA.gold}44;border-radius:99px}
       `}</style>
 
-      {/* Déco du thème saisonnier côté admin aussi */}
-      <ThemeAnimation theme={cfg?.theme || "classic"} />
-      <ThemeGarland theme={cfg?.theme || "classic"} />
+      {/* Déco du thème saisonnier côté admin aussi (coupable via le bouton ✨) */}
+      {!adminFxOff && <ThemeAnimation theme={cfg?.theme || "classic"} />}
+      {!adminFxOff && <ThemeGarland theme={cfg?.theme || "classic"} />}
 
       {/* TOPBAR — compact mobile */}
       <header style={{ background:CA.ink, borderBottom:`1px solid ${CA.gold}33`,
@@ -7793,6 +7922,16 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
               {auth.id===1 ? "👑 ✦ Fondateur" : `${ROLES[auth.role]?.badge} ${ROLES[auth.role]?.label}`}
             </div>
           </div>
+          {/* Animations décoratives du thème (admin uniquement) — pour se concentrer */}
+          {(cfg?.theme && cfg.theme !== "classic") && (
+            <button onClick={toggleAdminFx}
+              title={adminFxOff ? "Réactiver les animations du thème (admin)" : "Couper les animations du thème (admin) — le site client garde l'effet"}
+              style={{ border:`1px solid ${CA.gold}33`, background:"none",
+                borderRadius:8, padding:"7px", cursor:"pointer",
+                color:adminFxOff?(dark?CA.dMute:CA.mute):CA.gold, display:"grid", placeItems:"center" }}>
+              {adminFxOff ? <span style={{fontSize:14}}>✨🚫</span> : <span style={{fontSize:14}}>✨</span>}
+            </button>
+          )}
           {/* Dark mode */}
           {setDark && (
             <button onClick={() => setDark(v=>!v)} title={dark?"Mode clair":"Mode sombre"}
@@ -7991,7 +8130,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
             auth={auth} setAuth={setAuth} setUsers={setUsers}/>
         )}
         {tab==="founder" && auth.id===1 && (
-          <AdminFounderTab cfg={cfg} setCfg={setCfg} dark={dark}/>
+          <AdminFounderTab cfg={cfg} setCfg={setCfg} dark={dark} auth={auth}/>
         )}
       </div>
     </div>
