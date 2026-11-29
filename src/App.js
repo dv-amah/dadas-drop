@@ -28,6 +28,8 @@ const sb = {
   patch:  async (t, id, b) => { const r = await fetch(`${SB_URL}/rest/v1/${t}?id=eq.${id}`, { method:"PATCH",  headers:{...sbHeaders,Prefer:"return=representation"}, body:JSON.stringify(b) }); if(!r.ok) throw new Error(r.status); return r.json(); },
   upsert: async (t, b)     => { const r = await fetch(`${SB_URL}/rest/v1/${t}`, { method:"POST",   headers:{...sbHeaders,Prefer:"resolution=merge-duplicates,return=representation"}, body:JSON.stringify(b) }); if(!r.ok) throw new Error(r.status); return r.json(); },
   del:    async (t, id)    => { const r = await fetch(`${SB_URL}/rest/v1/${t}?id=eq.${id}`, { method:"DELETE", headers:sbHeaders }); if(!r.ok) throw new Error(r.status); return true; },
+  // Fonction serveur Supabase : tout ce qui touche à l'équipe passe par là (login, mots de passe, membres)
+  rpc:    async (fn, args={}) => { const r = await fetch(`${SB_URL}/rest/v1/rpc/${fn}`, { method:"POST", headers:sbHeaders, body:JSON.stringify(args) }); if(!r.ok) throw new Error(r.status+" "+(await r.text())); const txt = await r.text(); return txt ? JSON.parse(txt) : null; },
 };
 
 /* Client Realtime — écoute les changements en direct (sync admin → client) */
@@ -91,7 +93,7 @@ const DEFAULT_CFG = {
   colorAccent: "#1DC0D4",
   // Thème saisonnier actif ("classic" par défaut)
   theme:       "classic",
-  // Paramètres Fondateur (réservés id:1)
+  // Paramètres Fondateur (réservés aux fondateurs)
   maintenance: false,
   maintenanceMsg: "Boutique en pause, nous revenons très vite ✦",
   founderPin:  "",   // PIN défini par David
@@ -3454,11 +3456,12 @@ const ROLES = {
 const STATUS_ADMIN_LABELS = ["","En préparation","Expédiée","Livrée","Annulée"];
 const STATUS_ADMIN_COLORS = ["", CA.warning, "#1DC0D4", CA.success, CA.danger];
 
-const INIT_USERS = [
-  { id:1, name:"David Amah",       email:"amahdavid33@gmail.com",        role:"admin",    active:true, pwd:"David@dadasdrop"   },
-  { id:2, name:"Celeste Pakodtogo",email:"pakodtogoceleste@gmail.com",    role:"manager",  active:true, pwd:"Celeste@dadasdrop" },
-  { id:3, name:"Erwin Ouili",      email:"erwinouili10@gmail.com",        role:"delivery", active:true, pwd:"Erwin@dadasdrop"   },
-];
+// L'équipe est chargée depuis Supabase après la connexion : aucun mot de passe dans le code
+const INIT_USERS = [];
+
+// Fondateur : David (id 1) ou tout membre marqué is_founder dans la base (Oden).
+// Un fondateur ne peut être modifié, désactivé ou supprimé par personne.
+const isFounderUser = u => !!u && (u.id === 1 || u.is_founder === true);
 
 
 /* ════════════════════════════════════════════
@@ -5538,8 +5541,8 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
 
   // Drag tactile sur appui long (300ms)
   const handleTouchStart = (e, id) => {
-    if (!(auth.id===1 || auth.role==="admin")) return;
-    if (id === 1) return; // David (Fondateur) non déplaçable
+    if (!(isFounderUser(auth) || auth.role==="admin")) return;
+    if (isFounderUser(users.find(x=>x.id===id))) return; // fondateurs non déplaçables
     longPress.current = setTimeout(() => {
       dragId.current = id;
       setDraggingId(id);
@@ -5556,8 +5559,8 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
     const card = el?.closest("[data-uid]");
     if (card) {
       const overId = parseInt(card.getAttribute("data-uid"));
-      // Ne jamais déplacer au-dessus/à la place de David (id:1)
-      if (overId && overId !== 1 && overId !== dragId.current) {
+      // Ne jamais déplacer à la place d'un fondateur
+      if (overId && !isFounderUser(users.find(x=>x.id===overId)) && overId !== dragId.current) {
         moveUserVisual(dragId.current, overId);
       }
     }
@@ -5567,7 +5570,7 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
     if (longPress.current) { clearTimeout(longPress.current); longPress.current = null; }
     if (dragId.current) {
       setUsers(us => {
-        us.forEach((u,i) => { sb.patch("team_users", u.id, { sort_order:i }).catch(()=>{}); });
+        us.forEach((u,i) => { sb.rpc("team_update", { p_token:auth.token, p_id:u.id, p_patch:{ sort_order:i } }).catch(()=>{}); });
         return us;
       });
     }
@@ -5577,12 +5580,12 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
 
   // Réordonnancement visuel équipe (sans Supabase pendant le drag)
   const moveUserVisual = (fromId, toId) => {
-    if (fromId === toId || fromId === 1) return;
+    if (fromId === toId || isFounderUser(users.find(x=>x.id===fromId))) return;
     setUsers(us => {
       const arr = [...us];
       const fromIdx = arr.findIndex(u=>u.id===fromId);
       const toIdx = arr.findIndex(u=>u.id===toId);
-      if (fromIdx<0||toIdx<0||toIdx===0) return arr; // position 0 = David, protégée
+      if (fromIdx<0||toIdx<0||isFounderUser(arr[toIdx])) return arr; // places des fondateurs protégées
       const [moved] = arr.splice(fromIdx,1);
       arr.splice(toIdx,0,moved);
       return arr;
@@ -5591,10 +5594,19 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
 
   const add = async () => {
     if (!form.name||!form.email||!form.pwd) return;
-    const u = { id:Date.now(), ...form, active:true };
+    if (form.pwd.length < 6) { window.alert("⚠️ Mot de passe trop court (min 6)."); return; }
+    const { pwd, ...rest } = form;   // le mot de passe part au serveur, il ne reste pas dans la liste
+    const u = { id:Date.now(), ...rest, active:true };
     setUsers(us=>[...us,u]);
     setForm({ name:"", email:"", role:"delivery", pwd:"" }); setShowForm(false);
-    try { await sb.post("team_users",u); } catch(e){console.warn(e.message);}
+    try {
+      await sb.rpc("team_insert", { p_token:auth.token, p_id:u.id, p_name:u.name, p_email:u.email, p_role:u.role, p_pwd:pwd });
+    } catch(e) {
+      // refusé par le serveur (email déjà pris, droits…) : on retire la ligne ajoutée
+      console.warn("add:", e.message);
+      setUsers(us=>us.filter(x=>x.id!==u.id));
+      window.alert(e.message.includes("email_deja_utilise") ? "⚠️ Cet email est déjà utilisé." : "⚠️ Ajout impossible.");
+    }
   };
 
   // Ouvrir la fiche profil d'un membre
@@ -5616,19 +5628,20 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
       if (profileEdit.pwd.trim().length < 6) { setProfileEdit(p=>({...p,msg:"⚠️ Mot de passe trop court (min 6)."})); return; }
       patch.pwd = profileEdit.pwd.trim();
     }
-    setUsers(us => us.map(u => u.id===profileUser.id ? {...u, ...patch} : u));
-    try { await sb.patch("team_users", profileUser.id, patch); }
-    catch(e){ console.warn("saveProfile:", e.message); }
+    try { await sb.rpc("team_update", { p_token:auth.token, p_id:profileUser.id, p_patch:patch }); }
+    catch(e){ console.warn("saveProfile:", e.message); setProfileEdit(p=>({...p,msg:"⚠️ Échec de l'enregistrement."})); return; }
+    setUsers(us => us.map(u => u.id===profileUser.id ? {...u, email:newEmail} : u));
     setProfileEdit(p=>({...p, pwd:"", msg:"✅ Enregistré !"}));
     setTimeout(()=>setProfileEdit(p=>({...p,msg:""})), 2500);
   };
   // ─── Règles de permission ───
-  // David (id:1) = Fondateur, intouchable par TOUS, et a pouvoir sur tous.
+  // Les fondateurs (David, Oden) sont intouchables par TOUS et ont pouvoir sur tous les autres.
+  // Ces règles sont aussi vérifiées côté serveur (fonction team_update).
   // Sinon : on ne peut agir que sur quelqu'un qu'on a soi-même promu (promoted_by===auth.id),
   // ou si la cible n'est pas admin. On ne peut jamais toucher celui qui nous a promu.
   const canManage = (target) => {
-    if (target.id === 1) return false;          // David intouchable
-    if (auth.id === 1) return true;             // David peut tout
+    if (isFounderUser(target)) return false;    // fondateurs intouchables
+    if (isFounderUser(auth)) return true;       // un fondateur peut tout sur les autres
     if (target.id === auth.id) return false;    // pas soi-même
     if (target.promoted_by === auth.id) return true;  // j'ai promu cette personne
     if (target.role === "admin") return false;  // sinon pas les autres admins
@@ -5636,7 +5649,7 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
   };
 
   const toggle = async id => {
-    if (id === 1) {
+    if (isFounderUser(users.find(x=>x.id===id))) {
       window.alert("⛔ Le Fondateur ne peut pas être désactivé.");
       return;
     }
@@ -5652,7 +5665,7 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
     }
     // Modèle validé : seul le Fondateur peut désactiver/réactiver un admin
     // (sinon deux admins pourraient se bloquer mutuellement sans solution).
-    if (u.role === "admin" && auth.id !== 1) {
+    if (u.role === "admin" && !isFounderUser(auth)) {
       window.alert("⛔ Seul le Fondateur peut désactiver ou réactiver un administrateur.");
       return;
     }
@@ -5661,12 +5674,13 @@ function AdminTeamTab({ users, setUsers, auth, dark }) {
     } else {
       if (!window.confirm(`Réactiver ${u.name} ?`)) return;
     }
-    setUsers(us=>us.map(x=>x.id===id?{...x,active:!x.active}:x));
-    try { await sb.patch("team_users",id,{active:!u.active}); } catch(e){console.warn(e.message);}
+    setUsers(us=>us.map(x=>x.id===id?{...x,active:!u.active}:x));
+    try { await sb.rpc("team_update", { p_token:auth.token, p_id:id, p_patch:{ active:!u.active } }); }
+    catch(e){ console.warn(e.message); setUsers(us=>us.map(x=>x.id===id?{...x,active:u.active}:x)); window.alert("⚠️ Modification refusée."); }
   };
 
   const changeRole = async (id, role) => {
-    if (id === 1) {
+    if (isFounderUser(users.find(x=>x.id===id))) {
       window.alert("⛔ Le rôle du Fondateur ne peut pas être modifié.");
       return;
     }
@@ -5681,12 +5695,14 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
     // On enregistre qui a promu ce membre (pour la hiérarchie)
     const patch = { role };
     if (role === "admin") patch.promoted_by = auth.id;
-    setUsers(us=>us.map(u=>u.id===id?{...u,...patch}:u));
-    try { await sb.patch("team_users",id,patch); } catch(e){console.warn(e.message);}
+    setUsers(us=>us.map(x=>x.id===id?{...x,...patch}:x));
+    // promoted_by est enregistré par le serveur lui-même
+    try { await sb.rpc("team_update", { p_token:auth.token, p_id:id, p_patch:{ role } }); }
+    catch(e){ console.warn(e.message); setUsers(us=>us.map(x=>x.id===id?u:x)); window.alert("⚠️ Modification refusée."); }
   };
 
   const del = async id => {
-    if (id === 1) {
+    if (isFounderUser(users.find(x=>x.id===id))) {
       window.alert("⛔ Le Fondateur ne peut pas être supprimé.");
       return;
     }
@@ -5697,22 +5713,24 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
       return;
     }
     if (!window.confirm("Supprimer ce membre ?")) return;
-    setUsers(us=>us.filter(u=>u.id!==id));
-    try { await sb.del("team_users",id); } catch(e){console.warn(e.message);}
+    setUsers(us=>us.filter(x=>x.id!==id));
+    try { await sb.rpc("team_delete", { p_token:auth.token, p_id:id }); }
+    catch(e){ console.warn(e.message); setUsers(us=>[...us,u]); window.alert("⚠️ Suppression refusée."); }
   };
 
   // Réordonner l'équipe par drag & drop (appui long)
   const moveUser = async (fromId, toId) => {
-    if (fromId === toId || fromId === 1 || toId === 1) return;
+    const isF = id => isFounderUser(users.find(x=>x.id===id));
+    if (fromId === toId || isF(fromId) || isF(toId)) return;
     const arr = [...users];
     const fromIdx = arr.findIndex(u=>u.id===fromId);
     const toIdx = arr.findIndex(u=>u.id===toId);
-    if (fromIdx<0 || toIdx<0 || toIdx===0) return;
+    if (fromIdx<0 || toIdx<0) return;
     const [moved] = arr.splice(fromIdx, 1);
     arr.splice(toIdx, 0, moved);
     setUsers(arr);
     try {
-      await Promise.all(arr.map((u,i) => sb.patch("team_users", u.id, { sort_order: i })));
+      await Promise.all(arr.map((u,i) => sb.rpc("team_update", { p_token:auth.token, p_id:u.id, p_patch:{ sort_order: i } })));
     } catch(e){ console.warn("ordre équipe:", e.message); }
   };
 
@@ -5761,9 +5779,9 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
               display:"block", marginBottom:3 }}>Mot de passe *</span>
             <input style={inp} type="password" value={form.pwd}
               onChange={e=>setForm(f=>({...f,pwd:e.target.value}))}
-              placeholder="Ex: Prenom@dadasdrop"/>
+              placeholder="Au moins 6 caractères"/>
             <span style={{ fontSize:10, color:dark?CA.dMute:CA.mute, marginTop:3, display:"block" }}>
-              Format recommandé : Prenom@dadasdrop
+              Min. 6 caractères, difficile à deviner (pas Prénom@dadasdrop)
             </span>
           </label>
           <div style={{ display:"flex", gap:8 }}>
@@ -5784,12 +5802,12 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
       )}
       <div style={{ display:"grid", gap:8, width:"100%", boxSizing:"border-box" }}>
         {users.map(u => {
-          const isFounder = u.id === 1;
+          const isFounder = isFounderUser(u);
           const manageable = canManage(u);
           return (
           <div key={u.id}
             data-uid={u.id}
-            draggable={(auth.id===1 || auth.role==="admin") && u.id!==1}
+            draggable={(isFounderUser(auth) || auth.role==="admin") && !isFounderUser(u)}
             onDragStart={e => { dragId.current = u.id; e.dataTransfer.effectAllowed="move"; }}
             onDragOver={e => { e.preventDefault(); }}
             onDrop={e => { e.preventDefault(); if(dragId.current) moveUser(dragId.current, u.id); dragId.current=null; }}
@@ -5802,7 +5820,7 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
               display:"flex", alignItems:"center", gap:8, opacity:u.active?1:.55,
               boxSizing:"border-box", width:"100%", overflow:"hidden",
               boxShadow:isFounder?`0 0 0 1px ${CA.gold}33`:undefined,
-              cursor:(auth.id===1||auth.role==="admin")?"grab":"default",
+              cursor:(isFounderUser(auth)||auth.role==="admin")?"grab":"default",
               transform:draggingId===u.id?"scale(1.02)":"scale(1)",
               transition:"transform .15s", userSelect:"none", WebkitUserSelect:"none", WebkitTouchCallout:"none" }}>
             <div style={{ width:40,height:40,borderRadius:999,
@@ -5874,7 +5892,7 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
           );
         })}
       </div>
-      {(auth.id===1 || auth.role==="admin") && users.length > 1 && (
+      {(isFounderUser(auth) || auth.role==="admin") && users.length > 1 && (
         <p style={{ fontSize:11, color:dark?CA.dMute:CA.mute, marginTop:10, textAlign:"center" }}>
           ✦ Maintiens un membre appuyé puis glisse pour réordonner la liste
         </p>
@@ -5883,11 +5901,11 @@ Il aura accès à tout le tableau de bord. Vous pourrez le rétrograder car c'es
       {/* ── FICHE PROFIL MEMBRE ── */}
       {profileUser && (() => {
         const isSelf = profileUser.id === auth.id;
-        const isFounderProfile = profileUser.id === 1;
-        const canEditFull = !isSelf && (auth.id===1 || canManage(profileUser)); // admin gère le membre
+        const isFounderProfile = isFounderUser(profileUser);
+        const canEditFull = !isSelf && (isFounderUser(auth) || canManage(profileUser)); // admin gère le membre
         // Modèle validé : Fondateur + admins changent leur PROPRE email ;
         // gestionnaires/livreurs doivent passer par un admin.
-        const canEditOwnEmail = isSelf && (auth.id===1 || auth.role==="admin");
+        const canEditOwnEmail = isSelf && (isFounderUser(auth) || auth.role==="admin");
         const canEditEmail = (canEditFull && !isFounderProfile) || canEditOwnEmail;
         return (
           <div onClick={()=>setProfileUser(null)}
@@ -6206,14 +6224,14 @@ function AdminSettingsTab({ cfg, setCfg, promos, setPromos, dark, auth, setAuth,
     } catch(e){ console.warn("deletePromo:", e.message); }
   };
 
-  const changePwd = () => {
-    if (pwd.old !== auth.pwd) { setPwd(p=>({...p,err:"Ancien mot de passe incorrect."})); return; }
+  const changePwd = async () => {
     if (pwd.new1.length < 6)  { setPwd(p=>({...p,err:"Nouveau mot de passe trop court (min 6 caractères)."})); return; }
     if (pwd.new1 !== pwd.new2){ setPwd(p=>({...p,err:"Les mots de passe ne correspondent pas."})); return; }
-    // Mettre à jour dans la liste locale + Supabase
-    setUsers(us => us.map(u => u.id===auth.id ? {...u, pwd:pwd.new1} : u));
-    setAuth(a => ({...a, pwd:pwd.new1}));
-    sb.patch("team_users", auth.id, { pwd:pwd.new1 }).catch(e=>console.warn(e.message));
+    // Le serveur vérifie l'ancien mot de passe puis enregistre le nouveau (haché)
+    let ok = false;
+    try { ok = await sb.rpc("team_change_password", { p_token:auth.token, p_old:pwd.old, p_new:pwd.new1 }); }
+    catch(e) { console.warn(e.message); setPwd(p=>({...p,err:"Erreur serveur, réessaie."})); return; }
+    if (!ok) { setPwd(p=>({...p,err:"Ancien mot de passe incorrect."})); return; }
     setPwd({ old:"", new1:"", new2:"", err:"", ok:true });
     setTimeout(() => setPwd(p=>({...p,ok:false})), 3000);
   };
@@ -6586,7 +6604,7 @@ function AdminSettingsTab({ cfg, setCfg, promos, setPromos, dark, auth, setAuth,
           </div>
 
           <p style={{ fontSize:11, color:dark?CA.dMute:CA.mute, marginTop:14 }}>
-            🎨 Pour personnaliser les couleurs de base du site en profondeur, rends-toi dans l'onglet <b>Fondateur</b> (réservé à David).
+            🎨 Pour personnaliser les couleurs de base du site en profondeur, rends-toi dans l'onglet <b>Fondateur</b> (réservé aux fondateurs).
           </p>
         </div>
       )}
@@ -7104,7 +7122,7 @@ function AdminLoyaltyTab({ cfg, setCfg, orders, dark }) {
 }
 
 /* ──────────────────────────────────────────
-   ONGLET FONDATEUR (réservé id:1, protégé par PIN)
+   ONGLET FONDATEUR (réservé aux fondateurs, protégé par PIN)
 ────────────────────────────────────────── */
 function AdminFounderTab({ cfg, setCfg, dark, auth }) {
   const text   = dark ? CA.dText : CA.ink;
@@ -7141,9 +7159,12 @@ function AdminFounderTab({ cfg, setCfg, dark, auth }) {
     if (pinInput === cfg.founderPin) { setUnlocked(true); setPinErr(false); }
     else { setPinErr(true); }
   };
-  const resetPinViaPassword = () => {
+  const resetPinViaPassword = async () => {
     setForgotErr("");
-    if (forgotPwd !== auth?.pwd) { setForgotErr("Mot de passe de connexion incorrect."); return; }
+    let ok = false;
+    try { ok = await sb.rpc("team_check_password", { p_token:auth?.token, p_pwd:forgotPwd }); }
+    catch(e) { console.warn(e.message); }
+    if (!ok) { setForgotErr("Mot de passe de connexion incorrect."); return; }
     if (!/^[0-9]{4,6}$/.test(forgotNewPin)) { setForgotErr("Le PIN doit contenir 4 à 6 chiffres."); return; }
     setCfg(c => ({ ...c, founderPin: forgotNewPin }));
     setUnlocked(true);
@@ -7479,16 +7500,12 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
   // Charger membres équipe depuis Supabase
   useEffect(() => {
     if (!auth) return;
-    sb.get("team_users", "?order=id.asc")
+    sb.rpc("team_list", { p_token:auth.token })
       .then(rows => {
         if (rows?.length > 0) {
-          setUsers(rows.map(u => ({
-            ...u,
-            pwd:    u.pwd    || "dada2025",
-            active: u.active ?? true,
-          })));
+          setUsers(rows.map(u => ({ ...u, active: u.active ?? true })));
         }
-      }).catch(e => console.warn("team_users:", e.message));
+      }).catch(e => console.warn("team_list:", e.message));
   }, [auth]);
 
   // REALTIME — surveiller les changements de rôle en temps réel
@@ -7498,12 +7515,19 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
     // Polling toutes les 3 secondes pour vérifier si le rôle a changé
     const checkRole = setInterval(async () => {
       try {
-        const rows = await sb.get("team_users", `?id=eq.${auth.id}&select=role,active`);
-        if (!rows?.length) return;
-        const current = rows[0];
+        const current = await sb.rpc("team_me", { p_token:auth.token });
+        if (!current) return;
 
-        // David (id:1) est intouchable — jamais déconnecté par le polling
-        if (auth.id === 1) return;
+        // Session expirée ou fermée → retour à l'écran de connexion
+        if (current.session === false) {
+          clearInterval(checkRole);
+          window.alert("⏱️ Session expirée, reconnecte-toi.");
+          logout();
+          return;
+        }
+
+        // Les fondateurs sont intouchables — jamais déconnectés par le polling
+        if (isFounderUser(auth)) return;
 
         // Compte désactivé → déconnexion forcée
         if (current.active === false) {
@@ -7615,33 +7639,23 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
   }, [auth]);
 
   const login = async () => {
-    // D'abord chercher dans Supabase pour avoir le vrai rôle actuel
+    // Le serveur vérifie email + mot de passe (verify_login) et renvoie le membre avec un jeton de session.
+    // Plus de liste locale de secours : sans réponse du serveur, pas de connexion.
     try {
-      const rows = await sb.get("team_users", `?email=eq.${email}&select=*`);
-      if (rows?.length > 0) {
-        const sbUser = rows[0];
-        const localUser = users.find(x => x.email===email);
-        // Vérifier le mot de passe (local ou Supabase)
-        const pwd = sbUser.pwd || localUser?.pwd || "dada2025";
-        if (pass === pwd && sbUser.active !== false) {
-          const u = { ...localUser, ...sbUser,
-            pwd, active: sbUser.active ?? true };
-          setAuth(u);
-          setWrong(false);
-          if (u.role==="delivery") setTab("orders");
-          return;
-        }
+      const u = await sb.rpc("verify_login", { p_email:email.trim(), p_pwd:pass });
+      if (u && u.token) {
+        setAuth(u);
+        setWrong(false);
+        if (u.role==="delivery") setTab("orders");
+        return;
       }
     } catch(e) { console.warn("Login Supabase:", e.message); }
-    // Fallback sur les données locales
-    const u = users.find(x=>x.email===email&&x.active);
-    if (u && pass===u.pwd) {
-      setAuth(u);
-      setWrong(false);
-      if (u.role==="delivery") setTab("orders");
-    } else setWrong(true);
+    setWrong(true);
   };
-  const logout = () => { setAuth(null); setEmail(""); setPass(""); setTab("overview"); };
+  const logout = () => {
+    if (auth?.token) sb.rpc("team_logout", { p_token:auth.token }).catch(()=>{});
+    setAuth(null); setEmail(""); setPass(""); setTab("overview");
+  };
 
   const can = action => {
     if (!auth) return false;
@@ -7753,8 +7767,8 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
       { key:"team",     icon:<Users size={14}/>,    label:"Équipe" },
       { key:"settings", icon:<Settings size={14}/>, label:"Paramètres" },
     ]:[]),
-    // Onglet Fondateur — réservé exclusivement à David (id:1)
-    ...(auth.id===1 ? [{ key:"founder", icon:<Lock size={14}/>, label:"Fondateur" }] : []),
+    // Onglet Fondateur — réservé aux fondateurs
+    ...(isFounderUser(auth) ? [{ key:"founder", icon:<Lock size={14}/>, label:"Fondateur" }] : []),
   ];
 
   return (
@@ -7919,7 +7933,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
               {auth.name.split(" ")[0]}
             </div>
             <div style={{ fontSize:9.5, color:CA.gold, whiteSpace:"nowrap" }}>
-              {auth.id===1 ? "👑 ✦ Fondateur" : `${ROLES[auth.role]?.badge} ${ROLES[auth.role]?.label}`}
+              {isFounderUser(auth) ? "👑 ✦ Fondateur" : `${ROLES[auth.role]?.badge} ${ROLES[auth.role]?.label}`}
             </div>
           </div>
           {/* Animations décoratives du thème (admin uniquement) — pour se concentrer */}
@@ -8129,7 +8143,7 @@ function AdminApp({ products, setProducts, cats, setCats, cfg, setCfg,
             promos={promos} setPromos={setPromos} dark={dark}
             auth={auth} setAuth={setAuth} setUsers={setUsers}/>
         )}
-        {tab==="founder" && auth.id===1 && (
+        {tab==="founder" && isFounderUser(auth) && (
           <AdminFounderTab cfg={cfg} setCfg={setCfg} dark={dark} auth={auth}/>
         )}
       </div>
