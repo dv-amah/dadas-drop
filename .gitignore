@@ -1,1 +1,4 @@
 node_modules
+
+# Dossier généré par npm run build (Vercel le refait lui-même)
+/build
